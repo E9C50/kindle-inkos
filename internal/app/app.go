@@ -1100,6 +1100,30 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		} else {
 			a.ShowToast(fmt.Sprintf("自动锁屏时间已设为：%d 分钟", nextSec/60), 2*time.Second)
 		}
+	case "act:toggle_proxy":
+		updated := a.GetConfig()
+		if strings.TrimSpace(updated.Network.ProxyURL) == "" {
+			a.ShowToast("未填写代理地址，请点击「扫码修改代理地址」填写", 3*time.Second)
+			return
+		}
+		updated.Network.ProxyDisabled = !updated.Network.ProxyDisabled
+		a.mu.Lock()
+		a.cfg.Network.ProxyDisabled = updated.Network.ProxyDisabled
+		a.mu.Unlock()
+		_ = config.Save(a.saveConfigPath(), updated)
+		a.mgr.UpdateConfig(updated)
+		a.wrClient.SetHTTPClient(providers.NewHTTPClient(updated.Network))
+		if updated.Network.ProxyDisabled {
+			a.ShowToast("网络代理已关闭（直连模式），正在重新同步...", 3*time.Second)
+		} else {
+			a.ShowToast("网络代理已开启 ("+updated.Network.ProxyURL+")，正在同步...", 3*time.Second)
+		}
+		go func() {
+			rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+			defer cancel()
+			a.RefreshData(rctx)
+			a.ShowToast("同步完成", 2*time.Second)
+		}()
 	case "act:cover_bl_cycle":
 		a.mu.Lock()
 		switch a.coverBacklightS {

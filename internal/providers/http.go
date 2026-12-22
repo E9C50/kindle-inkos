@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	// Embed Mozilla CA root certificates so HTTPS/TLS 1.3 works on KPW3 Linux 3.0.35
@@ -37,11 +38,16 @@ func NewHTTPClient(cfg config.NetworkConfig) *http.Client {
 		},
 	}
 
-	if cfg.ProxyURL != "" {
-		if u, err := url.Parse(cfg.ProxyURL); err == nil {
-			transport.Proxy = http.ProxyURL(u)
+	if proxyStr := cfg.EffectiveProxyURL(); proxyStr != "" {
+		if u, err := url.Parse(proxyStr); err == nil {
+			transport.Proxy = func(req *http.Request) (*url.URL, error) {
+				if req != nil && req.URL != nil && isLocalOrPrivateHost(req.URL.Hostname()) {
+					return nil, nil
+				}
+				return u, nil
+			}
 		}
-	} else {
+	} else if !cfg.ProxyDisabled {
 		transport.Proxy = http.ProxyFromEnvironment
 	}
 
@@ -49,6 +55,18 @@ func NewHTTPClient(cfg config.NetworkConfig) *http.Client {
 		Timeout:   timeout,
 		Transport: transport,
 	}
+}
+
+func isLocalOrPrivateHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" || h == "localhost" || h == "127.0.0.1" || h == "::1" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
 func doGet(ctx context.Context, client *http.Client, rawURL string, headers map[string]string) ([]byte, error) {

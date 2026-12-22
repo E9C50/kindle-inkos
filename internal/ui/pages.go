@@ -909,26 +909,26 @@ func drawSettingsPage(c *Canvas, st RenderState) {
 	c.DrawText(pad, y, "KindleInkOS 系统与电源控制", FontBold, 34, InkBlack)
 	y += 52
 
-	// Card 1: Frontlight & Display Refresh (h: 214)
-	c.FillRoundedRect(pad, y, w, 214, 16, InkWhite)
-	c.StrokeRoundedRect(pad, y, w, 214, 16, 2, InkBlack)
-	c.DrawText(pad+24, y+16, fmt.Sprintf("前光亮度 (%d / 24)", st.Frontlight), FontBold, 25, InkBlack)
-	c.DrawProgressBar(pad+24, y+56, w-48, 20, float64(st.Frontlight)/24.0*100.0)
+	// Card 1: Frontlight & Display Refresh (h: 200)
+	c.FillRoundedRect(pad, y, w, 200, 16, InkWhite)
+	c.StrokeRoundedRect(pad, y, w, 200, 16, 2, InkBlack)
+	c.DrawText(pad+24, y+14, fmt.Sprintf("前光亮度 (%d / 24)", st.Frontlight), FontBold, 25, InkBlack)
+	c.DrawProgressBar(pad+24, y+52, w-48, 20, float64(st.Frontlight)/24.0*100.0)
 
-	btnY := y + 94
-	drawActionBtn(c, pad+24, btnY, 220, 54, "关闭前光 (0)", false, "act:fl_off")
-	drawActionBtn(c, pad+262, btnY, 220, 54, "亮度 - 3", false, "act:fl_down")
-	drawActionBtn(c, pad+500, btnY, 220, 54, "亮度 + 3", false, "act:fl_up")
-	drawActionBtn(c, pad+738, btnY, 246, 54, "全屏清残影", true, "act:full_refresh")
+	btnY := y + 86
+	drawActionBtn(c, pad+24, btnY, 220, 52, "关闭前光 (0)", false, "act:fl_off")
+	drawActionBtn(c, pad+262, btnY, 220, 52, "亮度 - 3", false, "act:fl_down")
+	drawActionBtn(c, pad+500, btnY, 220, 52, "亮度 + 3", false, "act:fl_up")
+	drawActionBtn(c, pad+738, btnY, 246, 52, "全屏清残影", true, "act:full_refresh")
 
-	c.DrawText(pad+24, y+166, fmt.Sprintf("累计刷屏: %d 次（全刷 %d 次） · 夜间自动使用 GL16_INV 无白闪波形",
-		st.RefreshCount, st.FullRefreshCnt), FontRegular, 20, InkMid)
-	y += 230
+	c.DrawText(pad+24, y+154, fmt.Sprintf("累计刷屏: %d 次（全刷 %d 次） · 夜间自动使用 GL16_INV 无白闪波形",
+		st.RefreshCount, st.FullRefreshCnt), FontRegular, 19, InkMid)
+	y += 214
 
-	// Card 2: Power-saving Cover, Auto-Lock Timeout, Backlight Auto-Off & Sync Interval (h: 282)
-	c.FillRoundedRect(pad, y, w, 282, 16, InkWhite)
-	c.StrokeRoundedRect(pad, y, w, 282, 16, 2, InkBlack)
-	c.DrawText(pad+24, y+16, "省电封面 · 自动锁屏与背光管理", FontBold, 25, InkBlack)
+	// Card 2: Power-saving Cover, Auto-Lock Timeout, Backlight Auto-Off & Sync Interval (h: 266)
+	c.FillRoundedRect(pad, y, w, 266, 16, InkWhite)
+	c.StrokeRoundedRect(pad, y, w, 266, 16, 2, InkBlack)
+	c.DrawText(pad+24, y+14, "省电封面 · 自动锁屏与背光管理", FontBold, 25, InkBlack)
 	blLabel := fmt.Sprintf("%d秒后熄灯", st.CoverBacklightS)
 	blBtn := fmt.Sprintf("封面熄灯: %d秒", st.CoverBacklightS)
 	if st.CoverBacklightS < 0 {
@@ -936,52 +936,90 @@ func drawSettingsPage(c *Canvas, st RenderState) {
 		blBtn = "封面熄灯: 常亮"
 	}
 	lockLabel := formatIdleLockCN(st.IdleLockSec)
-	c.DrawTextTrunc(pad+24, y+52, w-48, fmt.Sprintf("封面: %s  ·  自动锁屏: %s  ·  %s  ·  角标: %s",
+	c.DrawTextTrunc(pad+24, y+48, w-48, fmt.Sprintf("封面: %s  ·  自动锁屏: %s  ·  %s  ·  角标: %s",
 		st.CoverName, lockLabel, blLabel, overlayLabelCN(st.OverlayMode)), FontRegular, 19, InkDark)
 
 	btnW3 := 308
-	btnY1 := y + 92
-	drawActionBtn(c, pad+24, btnY1, btnW3, 54, "自动锁屏: "+lockLabel, false, "act:idle_lock_cycle")
-	drawActionBtn(c, pad+24+btnW3+18, btnY1, btnW3, 54, blBtn, false, "act:cover_bl_cycle")
-	drawActionBtn(c, pad+24+(btnW3+18)*2, btnY1, btnW3, 54, fmt.Sprintf("同步间隔: %d分钟", st.RefreshInterval), false, "act:interval_cycle")
+	btnY1 := y + 86
+	drawActionBtn(c, pad+24, btnY1, btnW3, 52, "自动锁屏: "+lockLabel, false, "act:idle_lock_cycle")
+	drawActionBtn(c, pad+24+btnW3+18, btnY1, btnW3, 52, blBtn, false, "act:cover_bl_cycle")
+	drawActionBtn(c, pad+24+(btnW3+18)*2, btnY1, btnW3, 52, fmt.Sprintf("同步间隔: %d分钟", st.RefreshInterval), false, "act:interval_cycle")
 
-	btnY2 := y + 160
-	drawActionBtn(c, pad+24, btnY2, btnW3, 54, "下一张封面", false, "act:cover_next")
-	drawActionBtn(c, pad+24+btnW3+18, btnY2, btnW3, 54, "切换角标样式", false, "act:cover_overlay")
-	drawActionBtn(c, pad+24+(btnW3+18)*2, btnY2, btnW3, 54, "立即进入封面", true, "nav:cover")
+	btnY2 := y + 150
+	drawActionBtn(c, pad+24, btnY2, btnW3, 52, "下一张封面", false, "act:cover_next")
+	drawActionBtn(c, pad+24+btnW3+18, btnY2, btnW3, 52, "切换角标样式", false, "act:cover_overlay")
+	drawActionBtn(c, pad+24+(btnW3+18)*2, btnY2, btnW3, 52, "立即进入封面", true, "nav:cover")
 
-	c.DrawText(pad+24, y+232, "无操作超时自动进入省电封面（阅读器自动延长 3 倍）；封面支持左右滑动切图与轻触唤醒", FontRegular, 19, InkMid)
-	y += 298
+	c.DrawText(pad+24, y+218, "无操作超时自动进入省电封面（阅读器自动延长 3 倍）；锁屏后每分钟准点刷新时间", FontRegular, 19, InkMid)
+	y += 280
 
-	// Card 3: Server Config, Standalone Boot, USB & Power Off / Reboot (h: 306)
-	c.FillRoundedRect(pad, y, w, 306, 16, InkTint)
-	c.StrokeRoundedRect(pad, y, w, 306, 16, 2, InkBlack)
-	c.DrawText(pad+24, y+16, "服务器数据源 · 独立开机 · 电源管理", FontBold, 25, InkBlack)
-	c.DrawText(pad+24, y+50, fmt.Sprintf("数据模式: %s  ·  关机后默认展示纯净无字封面图片（0 耗电）", hubModeLabelCN(st.Config.Hub.Mode)), FontRegular, 19, InkDark)
+	// Card 3: Network Proxy (Clash / HTTP / SOCKS5) for Codex / Antigravity / Overseas APIs (h: 162)
+	c.FillRoundedRect(pad, y, w, 162, 16, InkWhite)
+	c.StrokeRoundedRect(pad, y, w, 162, 16, 2, InkBlack)
+	proxyRaw := ""
+	proxyOn := false
+	if st.Config != nil {
+		proxyRaw = st.Config.Network.ProxyURL
+		proxyOn = st.Config.Network.EffectiveProxyURL() != ""
+	}
+	c.DrawText(pad+24, y+14, "网络代理（Clash / HTTP / SOCKS5）", FontBold, 25, InkBlack)
+	proxyBadge, pBg, pFg := "未配置", InkTint, InkDark
+	if proxyRaw != "" {
+		if proxyOn {
+			proxyBadge, pBg, pFg = "代理已开启", InkBlack, InkWhite
+		} else {
+			proxyBadge, pBg, pFg = "代理已关闭", InkTint, InkDark
+		}
+	}
+	pbw := c.Fonts.MeasureString(FontBold, 18, proxyBadge) + 28
+	c.DrawPill(pad+w-pbw-24, y+14, proxyBadge, 18, pBg, pFg, !proxyOn)
 
-	drawActionBtn(c, pad+24, y+86, w-48, 58, "配置服务器与数据源（SSH / Codex / Antigravity 自动获取 / 扫码配网）", true, "nav:server_config")
+	proxyHint := "未配置代理地址（点击右侧「扫码修改代理」或编辑 config.json 填写 Clash 端口）"
+	if proxyRaw != "" {
+		proxyHint = fmt.Sprintf("代理地址: %s  ·  海外接口经代理，局域网自动直连", proxyRaw)
+	}
+	c.DrawTextTrunc(pad+24, y+52, w-48, proxyHint, FontMono, 18, InkDark)
+
+	proxyToggleLbl := "开启网络代理"
+	if proxyOn {
+		proxyToggleLbl = "网络代理: 已开启"
+	} else if proxyRaw != "" {
+		proxyToggleLbl = "网络代理: 已关闭"
+	}
+	drawActionBtn(c, pad+24, y+90, btnW3, 52, proxyToggleLbl, proxyOn, "act:toggle_proxy")
+	drawActionBtn(c, pad+24+btnW3+18, y+90, btnW3, 52, "立即测试并同步", false, "act:refresh")
+	drawActionBtn(c, pad+24+(btnW3+18)*2, y+90, btnW3, 52, "扫码修改代理地址", false, "nav:server_config")
+	y += 176
+
+	// Card 4: Server Config, Standalone Boot, USB & Power Off / Reboot (h: 290)
+	c.FillRoundedRect(pad, y, w, 290, 16, InkTint)
+	c.StrokeRoundedRect(pad, y, w, 290, 16, 2, InkBlack)
+	c.DrawText(pad+24, y+14, "服务器数据源 · 独立开机 · 电源管理", FontBold, 25, InkBlack)
+	c.DrawText(pad+24, y+46, fmt.Sprintf("数据模式: %s  ·  关机后默认展示纯净无字封面图片（0 耗电）", hubModeLabelCN(st.Config.Hub.Mode)), FontRegular, 19, InkDark)
+
+	drawActionBtn(c, pad+24, y+80, w-48, 54, "配置服务器与数据源（SSH / Codex / Antigravity 自动获取 / 扫码配网）", true, "nav:server_config")
 	bootLabel := "开启开机直进系统"
 	if st.StandaloneBoot {
 		bootLabel = "开机直进: 已启用"
 	}
-	drawActionBtn(c, pad+24, y+158, 306, 56, bootLabel, st.StandaloneBoot, "act:toggle_standalone_boot")
-	drawActionBtn(c, pad+344, y+158, 310, 56, "USB 传书存储模式", false, "cc:usb_mode")
-	drawActionBtn(c, pad+668, y+158, 316, 56, "临时返回原厂系统", false, "act:restore_amazon")
+	drawActionBtn(c, pad+24, y+148, 306, 52, bootLabel, st.StandaloneBoot, "act:toggle_standalone_boot")
+	drawActionBtn(c, pad+344, y+148, 310, 52, "USB 传书存储模式", false, "cc:usb_mode")
+	drawActionBtn(c, pad+668, y+148, 316, 52, "临时返回原厂系统", false, "act:restore_amazon")
 
-	drawActionBtn(c, pad+24, y+228, 472, 56, "重启 Kindle 设备", false, "act:reboot")
-	drawActionBtn(c, pad+512, y+228, 472, 56, "安全关机（显示纯净封面图）", true, "act:poweroff")
-	y += 322
+	drawActionBtn(c, pad+24, y+214, 472, 54, "重启 Kindle 设备", false, "act:reboot")
+	drawActionBtn(c, pad+512, y+214, 472, 54, "安全关机（显示纯净封面图）", true, "act:poweroff")
+	y += 304
 
-	// Card 4: Hardware & Runtime Telemetry (h: 162)
+	// Card 5: Hardware & Runtime Telemetry (h: 152)
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
-	c.FillRoundedRect(pad, y, w, 162, 16, InkWhite)
-	c.StrokeRoundedRect(pad, y, w, 162, 16, 2, InkRule)
-	c.DrawText(pad+24, y+14, "底层固件运行状态", FontBold, 22, InkBlack)
-	c.DrawText(pad+24, y+48, fmt.Sprintf("目标设备: %s (1072×1448 · 300 PPI · EPDC Direct)", st.Config.Device.Name), FontMono, 18, InkDark)
-	c.DrawText(pad+24, y+80, fmt.Sprintf("固件内存: Alloc %.1f MB / Sys %.1f MB  ·  Goroutines: %d",
+	c.FillRoundedRect(pad, y, w, 152, 16, InkWhite)
+	c.StrokeRoundedRect(pad, y, w, 152, 16, 2, InkRule)
+	c.DrawText(pad+24, y+12, "底层固件运行状态", FontBold, 22, InkBlack)
+	c.DrawText(pad+24, y+44, fmt.Sprintf("目标设备: %s (1072×1448 · 300 PPI · EPDC Direct)", st.Config.Device.Name), FontMono, 18, InkDark)
+	c.DrawText(pad+24, y+74, fmt.Sprintf("固件内存: Alloc %.1f MB / Sys %.1f MB  ·  Goroutines: %d",
 		float64(mem.Alloc)/1024/1024, float64(mem.Sys)/1024/1024, runtime.NumGoroutine()), FontMono, 18, InkDark)
-	c.DrawText(pad+24, y+112, fmt.Sprintf("Wi-Fi: %s (%s)  ·  上次数据同步: %s",
+	c.DrawText(pad+24, y+104, fmt.Sprintf("Wi-Fi: %s (%s)  ·  上次数据同步: %s",
 		wifiText(st.WiFi), st.WiFi.IP, formatTimeOrDash(st.Snapshot.SyncedAt)), FontMono, 18, InkDark)
 }
 

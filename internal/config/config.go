@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 	_ "time/tzdata"
 )
@@ -47,9 +48,21 @@ type DeviceConfig struct {
 }
 
 type NetworkConfig struct {
-	TimeoutSec int    `json:"timeout_sec"`
-	ProxyURL   string `json:"proxy_url"`
-	CacheDir   string `json:"cache_dir"`
+	TimeoutSec    int    `json:"timeout_sec"`
+	ProxyURL      string `json:"proxy_url"`
+	ProxyDisabled bool   `json:"proxy_disabled,omitempty"`
+	CacheDir      string `json:"cache_dir"`
+}
+
+func (n NetworkConfig) EffectiveProxyURL() string {
+	if n.ProxyDisabled {
+		return ""
+	}
+	u := strings.TrimSpace(n.ProxyURL)
+	if u != "" && !strings.Contains(u, "://") {
+		u = "http://" + u
+	}
+	return u
 }
 
 // HubConfig configures an optional user-owned server that can centrally supply
