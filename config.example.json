@@ -9,7 +9,7 @@
     "idle_to_cover_sec": 180,
     "cover_backlight_off_sec": 5,
     "deep_sleep_enabled": false,
-    "wifi_power_save": true,
+    "wifi_power_save": false,
     "frontlight_default": 0,
     "koreader_script": "/mnt/us/koreader/koreader.sh",
     "font_paths": [

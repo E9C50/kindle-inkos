@@ -285,8 +285,26 @@ func (n *KindleNetwork) Status() WiFiStatus {
 	return st
 }
 
+func (n *KindleNetwork) hasLiveWiFiAndDNS() bool {
+	st := n.Status()
+	if !st.Connected {
+		return false
+	}
+	// Do not confuse Kindle USBNet (192.168.15.x) with real Wi-Fi
+	if st.SSID == "" && strings.HasPrefix(st.IP, "192.168.15.") {
+		return false
+	}
+	// Wait until DHCP/wifid populates /etc/resolv.conf with a nameserver
+	if b, err := os.ReadFile("/etc/resolv.conf"); err == nil {
+		if strings.Contains(string(b), "nameserver") {
+			return true
+		}
+	}
+	return false
+}
+
 func (n *KindleNetwork) EnsureConnected(timeout time.Duration) error {
-	if n.Status().Connected {
+	if n.hasLiveWiFiAndDNS() {
 		return nil
 	}
 	// Wake Kindle Wi-Fi via LIPC
@@ -295,10 +313,13 @@ func (n *KindleNetwork) EnsureConnected(timeout time.Duration) error {
 
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if n.Status().Connected {
+		if n.hasLiveWiFiAndDNS() {
 			return nil
 		}
 		time.Sleep(500 * time.Millisecond)
+	}
+	if n.Status().Connected {
+		return nil
 	}
 	return fmt.Errorf("wifi connect timeout after %s", timeout)
 }

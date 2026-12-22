@@ -54,6 +54,7 @@ type App struct {
 	// Global Pull-Down Control Center & Dark Mode
 	controlCenterOpen bool
 	darkMode          bool
+	userDisabledWiFi  bool
 
 	// Native WeRead Official API Client & Bookshelf
 	wrClient    *weread.Client
@@ -107,7 +108,7 @@ func New(cfgPath string, cfg *config.Config, sys *hal.System, simMode bool) *App
 		simMode:      simMode,
 		page:            ui.PageDashboard,
 		calMonth:        time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc),
-		calCompact:      true,
+		calCompact:      false,
 		calWeekAnchor:   now,
 		snap:            mgr.LoadCached(),
 		coverBacklightS: cfg.Device.CoverBacklightOffSec,
@@ -203,6 +204,7 @@ func (a *App) SetPage(p ui.Page) {
 
 	if wasCover && p != ui.PageCover {
 		a.restoreSavedFrontlight()
+		a.ensureWiFiOnWakeAsync()
 	}
 	if changed {
 		if dark {
@@ -273,11 +275,14 @@ func (a *App) SetPreviewQR(active bool, qrURL, hint string) {
 }
 
 func (a *App) RefreshData(ctx context.Context) {
-	if a.sys.Network.AirplaneMode() {
+	a.mu.Lock()
+	wifiMuted := a.userDisabledWiFi
+	a.mu.Unlock()
+	if a.sys.Network.AirplaneMode() || wifiMuted {
 		return
 	}
-	if !a.simMode && a.cfg.Device.WiFiPowerSave {
-		_ = a.sys.Network.EnsureConnected(18 * time.Second)
+	if !a.simMode && !a.sys.Network.Status().Connected {
+		_ = a.sys.Network.EnsureConnected(15 * time.Second)
 	}
 	a.mu.Lock()
 	prev := a.snap
@@ -288,10 +293,6 @@ func (a *App) RefreshData(ctx context.Context) {
 	a.mu.Lock()
 	a.snap = snap
 	a.mu.Unlock()
-
-	if !a.simMode && a.cfg.Device.WiFiPowerSave && a.page == ui.PageCover {
-		_ = a.sys.Network.SetPowerSave(true)
-	}
 }
 
 func (a *App) ShowToast(msg string, dur time.Duration) {
@@ -602,10 +603,20 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		if next {
 			a.ShowToast("已开启飞行模式（无线电已关闭）", 2*time.Second)
 		} else {
+			a.mu.Lock()
+			a.userDisabledWiFi = false
+			a.mu.Unlock()
+			go func() {
+				_ = a.sys.Network.EnsureConnected(12 * time.Second)
+				a.renderPassive(hal.RefreshFast)
+			}()
 			a.ShowToast("已关闭飞行模式，正在恢复 Wi-Fi", 2*time.Second)
 		}
 	case "cc:wifi":
 		if a.sys.Network.AirplaneMode() || !a.sys.Network.Status().Connected {
+			a.mu.Lock()
+			a.userDisabledWiFi = false
+			a.mu.Unlock()
 			_ = a.sys.Network.SetAirplaneMode(false)
 			go func() {
 				_ = a.sys.Network.EnsureConnected(12 * time.Second)
@@ -613,8 +624,11 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 			}()
 			a.ShowToast("正在开启并连接 Wi-Fi...", 2*time.Second)
 		} else {
+			a.mu.Lock()
+			a.userDisabledWiFi = true
+			a.mu.Unlock()
 			_ = a.sys.Network.SetPowerSave(true)
-			a.ShowToast("已断开 Wi-Fi（省电）", 2*time.Second)
+			a.ShowToast("已手动关闭 Wi-Fi（可在控制中心重新开启）", 2*time.Second)
 		}
 	case "cc:dark_mode":
 		a.mu.Lock()
@@ -1533,6 +1547,20 @@ func (a *App) restoreSavedFrontlight() {
 	}
 }
 
+func (a *App) ensureWiFiOnWakeAsync() {
+	a.mu.Lock()
+	skip := a.simMode || a.userDisabledWiFi || a.sys.Network.AirplaneMode()
+	a.mu.Unlock()
+	if skip || a.sys.Network.Status().Connected {
+		return
+	}
+	go func() {
+		if err := a.sys.Network.EnsureConnected(12 * time.Second); err == nil {
+			a.renderPassive(hal.RefreshFast)
+		}
+	}()
+}
+
 func (a *App) wakeFromCover() {
 	a.mu.Lock()
 	a.cancelCoverBLTimerLocked()
@@ -1543,6 +1571,7 @@ func (a *App) wakeFromCover() {
 	a.mu.Unlock()
 
 	a.restoreSavedFrontlight()
+	a.ensureWiFiOnWakeAsync()
 	if dark {
 		a.RenderNow(hal.RefreshNight)
 	} else {
@@ -1612,15 +1641,18 @@ func (a *App) Run(ctx context.Context) error {
 	// Initial paint with cached data so screen is instant on boot
 	a.RenderForceFull()
 
-	// Immediate initial Wi-Fi sync
+	// Immediate initial Wi-Fi sync (wait briefly for Kindle wifid + DNS ready after standalone boot)
 	go func() {
+		if !a.simMode && !a.sys.Network.AirplaneMode() {
+			_ = a.sys.Network.EnsureConnected(15 * time.Second)
+		}
 		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		a.RefreshData(rctx)
 		if a.wrClient.Session().LoggedIn() {
 			a.syncWeReadShelf(rctx, false)
 		}
-		a.RenderNow(hal.RefreshGray)
+		a.renderPassive(hal.RefreshGray)
 	}()
 
 	clockTick := time.NewTicker(30 * time.Second)

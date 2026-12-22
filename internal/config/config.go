@@ -151,7 +151,7 @@ func Default() *Config {
 			IdleToCoverSec:       180,
 			CoverBacklightOffSec: 5,
 			DeepSleepEnabled:     false,
-			WiFiPowerSave:      true,
+			WiFiPowerSave:        false,
 			FrontlightDefault:  0,
 			KOReaderScript:     "/mnt/us/koreader/koreader.sh",
 			FontPaths: []string{
