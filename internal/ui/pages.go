@@ -32,6 +32,7 @@ type RenderState struct {
 	CalMonth         time.Time
 	CalCompact       bool
 	CalWeekAnchor    time.Time
+	CalSelectedDay   time.Time
 	Snapshot         providers.Snapshot
 	Battery          hal.BatteryStatus
 	WiFi             hal.WiFiStatus
@@ -41,6 +42,7 @@ type RenderState struct {
 	CoverIndex       int
 	CoverName        string
 	CoverBacklightS  int
+	IdleLockSec      int
 	StatusToast      string
 	RefreshInterval  int
 	OverlayMode      string
@@ -289,7 +291,7 @@ func drawDashboardPage(c *Canvas, st RenderState) {
 	c.DrawTextRight(pad+w-24, calY+22, "点击查看月历 →", FontRegular, 20, InkMid)
 	c.AddHit("nav:calendar", pad+w-220, calY, 220, 56)
 
-	// 7-day mini calendar strip
+	// 7-day mini calendar strip (tap any day to jump directly to that day's agenda)
 	weekStart := startOfWeekMonday(st.Now)
 	cellW := (w - 48) / 7
 	stripY := calY + 56
@@ -299,12 +301,12 @@ func drawDashboardPage(c *Canvas, st RenderState) {
 		isToday := sameDay(d, st.Now)
 		if isToday {
 			c.FillRoundedRect(cx+6, stripY, cellW-12, 72, 12, InkBlack)
-			c.DrawTextCentered(cx+cellW/2, stripY+6, shortWeekdayCN(d.Weekday()), FontRegular, 17, InkLight)
-			c.DrawTextCentered(cx+cellW/2, stripY+28, fmt.Sprintf("%d", d.Day()), FontBold, 26, InkWhite)
+			c.DrawTextBoxCentered(cx+6, stripY+4, cellW-12, 24, shortWeekdayCN(d.Weekday()), FontRegular, 17, InkLight)
+			c.DrawTextBoxCentered(cx+6, stripY+28, cellW-12, 32, fmt.Sprintf("%d", d.Day()), FontBold, 26, InkWhite)
 		} else {
 			c.FillRoundedRect(cx+6, stripY, cellW-12, 72, 12, InkTint)
-			c.DrawTextCentered(cx+cellW/2, stripY+6, shortWeekdayCN(d.Weekday()), FontRegular, 17, InkMid)
-			c.DrawTextCentered(cx+cellW/2, stripY+28, fmt.Sprintf("%d", d.Day()), FontBold, 26, InkBlack)
+			c.DrawTextBoxCentered(cx+6, stripY+4, cellW-12, 24, shortWeekdayCN(d.Weekday()), FontRegular, 17, InkMid)
+			c.DrawTextBoxCentered(cx+6, stripY+28, cellW-12, 32, fmt.Sprintf("%d", d.Day()), FontBold, 26, InkBlack)
 		}
 		if hasEventOnDay(st.Snapshot.Events, d) {
 			dotCol := InkBlack
@@ -313,6 +315,7 @@ func drawDashboardPage(c *Canvas, st RenderState) {
 			}
 			c.FillCircle(cx+cellW/2, stripY+63, 3, dotCol)
 		}
+		c.AddHit(fmt.Sprintf("cal:jump:%04d-%02d-%02d", d.Year(), d.Month(), d.Day()), cx+4, stripY, cellW-8, 72)
 	}
 
 	c.HLine(pad+24, calY+138, w-48, 1, InkRule)
@@ -511,6 +514,7 @@ func drawCalendarPage(c *Canvas, st RenderState) {
 	c.DrawPill(prevX, hy+6, prevLbl, 19, InkTint, InkBlack, true)
 	c.AddHit("cal:prev", prevX-4, hy, 106, 48)
 
+	hasSel := !st.CalSelectedDay.IsZero()
 	var listY int
 	if st.CalCompact {
 		// ---- COMPACT MODE: SINGLE ROW OF 7 DAYS (y: 144..242), HUGE AGENDA BELOW! ----
@@ -524,22 +528,28 @@ func drawCalendarPage(c *Canvas, st RenderState) {
 			d := weekStart.AddDate(0, 0, i)
 			cx := pad + i*cellW
 			isToday := sameDay(d, st.Now)
-			if isToday {
+			isSel := hasSel && sameDay(d, st.CalSelectedDay)
+			filled := isSel || (!hasSel && isToday)
+			if filled {
 				c.FillRoundedRect(cx+8, stripY+8, cellW-16, 78, 12, InkBlack)
 				c.DrawTextBoxCentered(cx+8, stripY+10, cellW-16, 26, shortWeekdayCN(d.Weekday()), FontBold, 17, InkLight)
 				c.DrawTextBoxCentered(cx+8, stripY+36, cellW-16, 36, fmt.Sprintf("%d", d.Day()), FontBold, 28, InkWhite)
 			} else {
 				c.FillRoundedRect(cx+8, stripY+8, cellW-16, 78, 12, InkTint)
+				if isToday {
+					c.StrokeRoundedRect(cx+8, stripY+8, cellW-16, 78, 12, 3, InkBlack)
+				}
 				c.DrawTextBoxCentered(cx+8, stripY+10, cellW-16, 26, shortWeekdayCN(d.Weekday()), FontRegular, 17, InkMid)
 				c.DrawTextBoxCentered(cx+8, stripY+36, cellW-16, 36, fmt.Sprintf("%d", d.Day()), FontBold, 28, InkBlack)
 			}
 			if hasEventOnDay(st.Snapshot.Events, d) {
 				dotCol := InkBlack
-				if isToday {
+				if filled {
 					dotCol = InkWhite
 				}
 				c.FillCircle(cx+cellW/2, stripY+78, 4, dotCol)
 			}
+			c.AddHit(fmt.Sprintf("cal:day:%04d-%02d-%02d", d.Year(), d.Month(), d.Day()), cx+4, stripY+4, cellW-8, 86)
 		}
 		listY = 260
 	} else {
@@ -565,15 +575,21 @@ func drawCalendarPage(c *Canvas, st RenderState) {
 				cx := pad + col*colW
 				inMonth := d.Month() == month.Month()
 				isToday := sameDay(d, st.Now)
+				isSel := hasSel && sameDay(d, st.CalSelectedDay)
+				filled := isSel || (!hasSel && isToday)
 
-				if isToday {
+				if filled {
 					c.FillCircle(cx+colW/2, ry+34, 24, InkBlack)
 					c.DrawTextBoxCentered(cx, ry+10, colW, 48, fmt.Sprintf("%d", d.Day()), FontBold, 27, InkWhite)
 				} else {
+					if isToday {
+						c.FillCircle(cx+colW/2, ry+34, 24, InkTint)
+						c.StrokeRoundedRect(cx+colW/2-24, ry+10, 48, 48, 24, 3, InkBlack)
+					}
 					shade := InkBlack
 					if !inMonth {
 						shade = InkRule
-					} else if col >= 5 {
+					} else if col >= 5 && !isToday {
 						shade = InkMid
 					}
 					c.DrawTextBoxCentered(cx, ry+10, colW, 48, fmt.Sprintf("%d", d.Day()), FontBold, 27, shade)
@@ -581,23 +597,45 @@ func drawCalendarPage(c *Canvas, st RenderState) {
 				if hasEventOnDay(st.Snapshot.Events, d) {
 					c.FillCircle(cx+colW/2, ry+66, 4, InkBlack)
 				}
+				c.AddHit(fmt.Sprintf("cal:day:%04d-%02d-%02d", d.Year(), d.Month(), d.Day()), cx, ry, colW, rowH)
 			}
 		}
 		c.HLine(pad, gridY+52+6*rowH, w, 2, InkBlack)
 		listY = 702
 	}
 
-	// Upcoming Schedule List (takes vast majority of screen height in Compact Mode!)
-	c.DrawText(pad, listY, fmt.Sprintf("未来 %d 天日程（共 %d 项）", st.Config.Calendar.MaxDaysAhead, len(st.Snapshot.Events)), FontBold, 28, InkBlack)
-
+	// Schedule List: Selected Day Events OR Upcoming Multi-Day Agenda
 	maxItems := 14
 	if !st.CalCompact {
 		maxItems = 7
 	}
-	evs := upcomingEvents(st.Snapshot.Events, st.Now, maxItems)
+	var evs []providers.CalendarEvent
+	if hasSel {
+		evs = eventsOnDay(st.Snapshot.Events, st.CalSelectedDay)
+		dayPrefix := ""
+		if sameDay(st.CalSelectedDay, st.Now) {
+			dayPrefix = "今天 · "
+		} else if sameDay(st.CalSelectedDay, st.Now.AddDate(0, 0, 1)) {
+			dayPrefix = "明天 · "
+		}
+		dayHdr := fmt.Sprintf("%s%s %s（共 %d 项）", dayPrefix, formatCNDate(st.CalSelectedDay), weekdayCN(st.CalSelectedDay.Weekday()), len(evs))
+		c.DrawTextVCentered(pad, listY, 38, dayHdr, FontBold, 28, InkBlack)
+		allW := c.DrawPill(pad+w-162, listY+1, "显示全部日程", 19, InkTint, InkBlack, true)
+		c.AddHit("cal:clear_day", pad+w-168, listY-5, allW+12, 46)
+	} else {
+		evs = upcomingEvents(st.Snapshot.Events, st.Now, maxItems)
+		c.DrawTextVCentered(pad, listY, 38, fmt.Sprintf("未来 %d 天日程（共 %d 项）", st.Config.Calendar.MaxDaysAhead, len(st.Snapshot.Events)), FontBold, 28, InkBlack)
+		c.DrawTextRightVCentered(pad+w, listY, 38, "点击日期查看当日", FontRegular, 19, InkMid)
+	}
+
 	if len(evs) == 0 {
-		c.FillRoundedRect(pad, listY+50, w, 140, 16, InkTint)
-		c.DrawTextBoxCentered(pad, listY+50, w, 140, "暂无即将到来的日程 · 可在扫码配网中心添加 .ics 日历订阅", FontRegular, 24, InkMid)
+		c.FillRoundedRect(pad, listY+50, w, 146, 16, InkTint)
+		if hasSel {
+			c.DrawTextBoxCentered(pad, listY+68, w, 46, fmt.Sprintf("%s %s 暂无日程安排", formatCNDate(st.CalSelectedDay), weekdayCN(st.CalSelectedDay.Weekday())), FontBold, 26, InkDark)
+			c.DrawTextBoxCentered(pad, listY+118, w, 36, "点击其他带黑点的日期，或点右上角「显示全部日程」", FontRegular, 20, InkMid)
+		} else {
+			c.DrawTextBoxCentered(pad, listY+50, w, 146, "暂无即将到来的日程 · 可在扫码配网中心添加 .ics 日历订阅", FontRegular, 24, InkMid)
+		}
 		return
 	}
 
@@ -610,13 +648,25 @@ func drawCalendarPage(c *Canvas, st RenderState) {
 		c.FillRoundedRect(pad, ey, w, 70, 12, InkWhite)
 		c.StrokeRoundedRect(pad, ey, w, 70, 12, 2, InkRule)
 
-		dateLabel := ev.Start.Format("01/02 ") + shortWeekdayCN(ev.Start.Weekday())
-		timeLabel := ev.Start.Format("15:04")
-		if ev.AllDay {
-			timeLabel = "全天"
+		pillText := ""
+		if hasSel {
+			if ev.AllDay {
+				pillText = "全天日程"
+			} else if !ev.End.IsZero() && ev.End.After(ev.Start) && sameDay(ev.Start, ev.End) {
+				pillText = ev.Start.Format("15:04") + " - " + ev.End.Format("15:04")
+			} else {
+				pillText = ev.Start.Format("15:04") + " 开始"
+			}
+		} else {
+			dateLabel := ev.Start.Format("01/02 ") + shortWeekdayCN(ev.Start.Weekday())
+			timeLabel := ev.Start.Format("15:04")
+			if ev.AllDay {
+				timeLabel = "全天"
+			}
+			pillText = dateLabel + " " + timeLabel
 		}
 		c.FillRoundedRect(pad+14, ey+13, 206, 44, 10, InkBlack)
-		c.DrawTextBoxCentered(pad+14, ey+13, 206, 44, dateLabel+" "+timeLabel, FontMono, 19, InkWhite)
+		c.DrawTextBoxCentered(pad+14, ey+13, 206, 44, pillText, FontMono, 19, InkWhite)
 		c.DrawTextTruncVCentered(pad+236, ey+6, 34, w-264, ev.Title, FontBold, 24, InkBlack)
 		meta := ev.Location
 		if meta == "" {
@@ -875,27 +925,33 @@ func drawSettingsPage(c *Canvas, st RenderState) {
 		st.RefreshCount, st.FullRefreshCnt), FontRegular, 20, InkMid)
 	y += 230
 
-	// Card 2: Power-saving Cover, Backlight Auto-Off Delay & Sync Interval (h: 224)
-	c.FillRoundedRect(pad, y, w, 224, 16, InkWhite)
-	c.StrokeRoundedRect(pad, y, w, 224, 16, 2, InkBlack)
-	c.DrawText(pad+24, y+16, "自定义省电封面与背光定时熄灭", FontBold, 25, InkBlack)
+	// Card 2: Power-saving Cover, Auto-Lock Timeout, Backlight Auto-Off & Sync Interval (h: 282)
+	c.FillRoundedRect(pad, y, w, 282, 16, InkWhite)
+	c.StrokeRoundedRect(pad, y, w, 282, 16, 2, InkBlack)
+	c.DrawText(pad+24, y+16, "省电封面 · 自动锁屏与背光管理", FontBold, 25, InkBlack)
 	blLabel := fmt.Sprintf("%d秒后熄灯", st.CoverBacklightS)
 	blBtn := fmt.Sprintf("封面熄灯: %d秒", st.CoverBacklightS)
 	if st.CoverBacklightS < 0 {
 		blLabel = "背光常亮"
 		blBtn = "封面熄灯: 常亮"
 	}
-	c.DrawText(pad+24, y+54, fmt.Sprintf("封面: %s  ·  %s  ·  角标: %s  ·  同步: %d分",
-		st.CoverName, blLabel, overlayLabelCN(st.OverlayMode), st.RefreshInterval), FontRegular, 20, InkDark)
+	lockLabel := formatIdleLockCN(st.IdleLockSec)
+	c.DrawTextTrunc(pad+24, y+52, w-48, fmt.Sprintf("封面: %s  ·  自动锁屏: %s  ·  %s  ·  角标: %s",
+		st.CoverName, lockLabel, blLabel, overlayLabelCN(st.OverlayMode)), FontRegular, 19, InkDark)
 
-	btnY = y + 96
-	drawActionBtn(c, pad+24, btnY, 228, 54, "下一张封面", false, "act:cover_next")
-	drawActionBtn(c, pad+270, btnY, 228, 54, blBtn, false, "act:cover_bl_cycle")
-	drawActionBtn(c, pad+516, btnY, 228, 54, "切换角标样式", false, "act:cover_overlay")
-	drawActionBtn(c, pad+762, btnY, 222, 54, "立即进入封面", true, "nav:cover")
+	btnW3 := 308
+	btnY1 := y + 92
+	drawActionBtn(c, pad+24, btnY1, btnW3, 54, "自动锁屏: "+lockLabel, false, "act:idle_lock_cycle")
+	drawActionBtn(c, pad+24+btnW3+18, btnY1, btnW3, 54, blBtn, false, "act:cover_bl_cycle")
+	drawActionBtn(c, pad+24+(btnW3+18)*2, btnY1, btnW3, 54, fmt.Sprintf("同步间隔: %d分钟", st.RefreshInterval), false, "act:interval_cycle")
 
-	c.DrawText(pad+24, y+170, "封面支持左右滑动切图、点击中央唤醒；将 .png/.jpg 放入 covers/ 即可 16 阶抖动轮播", FontRegular, 19, InkMid)
-	y += 240
+	btnY2 := y + 160
+	drawActionBtn(c, pad+24, btnY2, btnW3, 54, "下一张封面", false, "act:cover_next")
+	drawActionBtn(c, pad+24+btnW3+18, btnY2, btnW3, 54, "切换角标样式", false, "act:cover_overlay")
+	drawActionBtn(c, pad+24+(btnW3+18)*2, btnY2, btnW3, 54, "立即进入封面", true, "nav:cover")
+
+	c.DrawText(pad+24, y+232, "无操作超时自动进入省电封面（阅读器自动延长 3 倍）；封面支持左右滑动切图与轻触唤醒", FontRegular, 19, InkMid)
+	y += 298
 
 	// Card 3: Server Config, Standalone Boot, USB & Power Off / Reboot (h: 306)
 	c.FillRoundedRect(pad, y, w, 306, 16, InkTint)
@@ -1136,14 +1192,19 @@ func sameDay(a, b time.Time) bool {
 }
 
 func hasEventOnDay(events []providers.CalendarEvent, day time.Time) bool {
+	return len(eventsOnDay(events, day)) > 0
+}
+
+func eventsOnDay(events []providers.CalendarEvent, day time.Time) []providers.CalendarEvent {
 	dayStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
 	dayEnd := dayStart.AddDate(0, 0, 1)
+	var res []providers.CalendarEvent
 	for _, ev := range events {
 		if ev.Start.Before(dayEnd) && (ev.End.After(dayStart) || sameDay(ev.Start, day)) {
-			return true
+			res = append(res, ev)
 		}
 	}
-	return false
+	return res
 }
 
 func upcomingEvents(events []providers.CalendarEvent, now time.Time, max int) []providers.CalendarEvent {
@@ -1166,6 +1227,19 @@ func findNextEvent(events []providers.CalendarEvent, now time.Time) *providers.C
 		return nil
 	}
 	return &list[0]
+}
+
+func formatIdleLockCN(sec int) string {
+	if sec <= 0 {
+		return "从不"
+	}
+	if sec < 60 {
+		return fmt.Sprintf("%d秒", sec)
+	}
+	if sec%60 == 0 {
+		return fmt.Sprintf("%d分钟", sec/60)
+	}
+	return fmt.Sprintf("%d分%d秒", sec/60, sec%60)
 }
 
 func overlayLabelCN(mode string) string {

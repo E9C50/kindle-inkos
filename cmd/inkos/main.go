@@ -85,6 +85,15 @@ func exportAllPages(cfgPath string, cfg *config.Config, dir string, offline bool
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
+	// Always isolate preview export cache so private local snapshot.json never leaks into preview PNGs
+	previewCfg := *cfg
+	tmpCache, _ := os.MkdirTemp("", "inkos-preview-cache-*")
+	if tmpCache != "" {
+		previewCfg.Network.CacheDir = tmpCache
+		defer os.RemoveAll(tmpCache)
+	}
+	cfg = &previewCfg
+
 	sys, _, _, _ := hal.NewSimSystem(cfg.Device.Width, cfg.Device.Height, cfg.Device.FrontlightDefault, nil)
 	defer sys.Close()
 
@@ -178,12 +187,17 @@ func exportAllPages(cfgPath string, cfg *config.Config, dir string, offline bool
 	}
 	application.SetDarkMode(false)
 
-	// Export collapsed compact calendar + pure shutdown artwork cover for visual inspection
+	// Export collapsed compact calendar, selected-day calendar & pure shutdown artwork cover
 	application.SetPage(ui.PageCalendar)
+	application.SetCalSelectedDay(time.Now().In(cfg.Location()).AddDate(0, 0, 2))
+	if err := savePNG("02_calendar_day.png"); err != nil {
+		return err
+	}
 	application.SetCalCompact(true)
 	if err := savePNG("02_calendar_compact.png"); err != nil {
 		return err
 	}
+	application.SetCalSelectedDay(time.Time{})
 	application.SetCalCompact(false)
 	application.ShowShutdownCoverPreview()
 	if err := savePNG("15_shutdown_cover.png"); err != nil {

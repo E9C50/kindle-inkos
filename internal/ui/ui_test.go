@@ -71,3 +71,44 @@ func TestRenderAllPagesAndHitTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestCalendarDaySelectionHitTargetsAndFilter(t *testing.T) {
+	cfg := config.Default()
+	loc := cfg.Location()
+	fonts := NewFontBook(cfg.Device.FontPaths, cfg.Device.BoldFontPaths, cfg.Device.MonoFontPaths)
+	canvas := NewCanvas(1072, 1448, fonts)
+	now := time.Date(2026, 12, 22, 19, 45, 0, 0, loc)
+	dec24 := time.Date(2026, 12, 24, 0, 0, 0, 0, loc)
+
+	events := []providers.CalendarEvent{
+		{Title: "今天会议", Start: time.Date(2026, 12, 22, 10, 0, 0, 0, loc), End: time.Date(2026, 12, 22, 11, 0, 0, 0, loc)},
+		{Title: "平安夜聚餐", Start: time.Date(2026, 12, 24, 18, 30, 0, 0, loc), End: time.Date(2026, 12, 24, 21, 0, 0, 0, loc), Location: "静安寺"},
+	}
+
+	got := eventsOnDay(events, dec24)
+	if len(got) != 1 || got[0].Title != "平安夜聚餐" {
+		t.Fatalf("expected 1 event on Dec 24, got %+v", got)
+	}
+	if empty := eventsOnDay(events, time.Date(2026, 12, 25, 0, 0, 0, 0, loc)); len(empty) != 0 {
+		t.Fatalf("expected 0 events on Dec 25, got %+v", empty)
+	}
+
+	for _, compact := range []bool{false, true} {
+		Render(canvas, RenderState{
+			Page:           PageCalendar,
+			Now:            now,
+			CalMonth:       time.Date(2026, 12, 1, 0, 0, 0, 0, loc),
+			CalCompact:     compact,
+			CalWeekAnchor:  now,
+			CalSelectedDay: dec24,
+			Snapshot:       providers.Snapshot{Events: events},
+			Config:         cfg,
+		})
+		if _, ok := canvas.HitRect("cal:day:2026-12-24"); !ok {
+			t.Fatalf("compact=%v missing hit target cal:day:2026-12-24", compact)
+		}
+		if _, ok := canvas.HitRect("cal:clear_day"); !ok {
+			t.Fatalf("compact=%v missing hit target cal:clear_day", compact)
+		}
+	}
+}

@@ -36,9 +36,11 @@ type App struct {
 	calMonth         time.Time
 	calCompact       bool
 	calWeekAnchor    time.Time
+	calSelectedDay   time.Time
 	snap             providers.Snapshot
 	coverManualIdx   int
 	coverBacklightS  int
+	idleLockSec      int
 	savedFrontlight  int
 	coverBLTimer     *time.Timer
 	shutdownCoverArt bool
@@ -112,6 +114,7 @@ func New(cfgPath string, cfg *config.Config, sys *hal.System, simMode bool) *App
 		calWeekAnchor:   now,
 		snap:            mgr.LoadCached(),
 		coverBacklightS: cfg.Device.CoverBacklightOffSec,
+		idleLockSec:     cfg.Device.IdleToCoverSec,
 		overlayMode:     cfg.Cover.Overlay,
 		refreshMin:      cfg.Device.RefreshIntervalMin,
 		lastInteract: now,
@@ -145,11 +148,15 @@ func (a *App) GetConfig() *config.Config {
 	return &cp
 }
 
-func (a *App) ApplyConfig(newCfg *config.Config) error {
-	saveTarget := a.cfgPath
-	if saveTarget == "" || saveTarget == "config.example.json" {
-		saveTarget = "config.json"
+func (a *App) saveConfigPath() string {
+	if a.cfgPath == "" || a.cfgPath == "config.example.json" {
+		return "config.json"
 	}
+	return a.cfgPath
+}
+
+func (a *App) ApplyConfig(newCfg *config.Config) error {
+	saveTarget := a.saveConfigPath()
 	if err := config.Save(saveTarget, newCfg); err != nil {
 		return err
 	}
@@ -159,6 +166,8 @@ func (a *App) ApplyConfig(newCfg *config.Config) error {
 	a.loc = newCfg.Location()
 	a.overlayMode = newCfg.Cover.Overlay
 	a.refreshMin = newCfg.Device.RefreshIntervalMin
+	a.coverBacklightS = newCfg.Device.CoverBacklightOffSec
+	a.idleLockSec = newCfg.Device.IdleToCoverSec
 	a.covers = ui.NewCoverManager(newCfg.Cover.Dir)
 	a.wrClient.SetHTTPClient(providers.NewHTTPClient(newCfg.Network))
 	if newCfg.WeRead.APIKey != "" || newCfg.WeRead.Cookie != "" {
@@ -220,6 +229,17 @@ func (a *App) SetPage(p ui.Page) {
 func (a *App) SetCalCompact(compact bool) {
 	a.mu.Lock()
 	a.calCompact = compact
+	a.mu.Unlock()
+	a.RenderNow(hal.RefreshGray)
+}
+
+func (a *App) SetCalSelectedDay(day time.Time) {
+	a.mu.Lock()
+	a.calSelectedDay = day
+	if !day.IsZero() {
+		a.calWeekAnchor = day
+		a.calMonth = time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, a.loc)
+	}
 	a.mu.Unlock()
 	a.RenderNow(hal.RefreshGray)
 }
@@ -377,6 +397,7 @@ func (a *App) renderInternal(requested hal.RefreshMode, allowAutoFull, forceFull
 		CalMonth:          a.calMonth,
 		CalCompact:        a.calCompact,
 		CalWeekAnchor:     a.calWeekAnchor,
+		CalSelectedDay:    a.calSelectedDay,
 		Snapshot:          a.snap,
 		Battery:           a.sys.Power.Battery(),
 		WiFi:              wifi,
@@ -386,6 +407,7 @@ func (a *App) renderInternal(requested hal.RefreshMode, allowAutoFull, forceFull
 		CoverIndex:        coverIdx,
 		CoverName:         a.covers.NameAt(coverIdx),
 		CoverBacklightS:   a.coverBacklightS,
+		IdleLockSec:       a.idleLockSec,
 		StatusToast:       a.toast,
 		RefreshInterval:   a.refreshMin,
 		OverlayMode:       a.overlayMode,
@@ -565,6 +587,28 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 	if strings.HasPrefix(hit, "aa:fr:") {
 		if fr, err := strconv.Atoi(strings.TrimPrefix(hit, "aa:fr:")); err == nil {
 			a.updateReaderStyle(func(s *reader.StyleConfig) { s.FullRefreshPages = fr })
+		}
+		return
+	}
+	if strings.HasPrefix(hit, "cal:day:") {
+		if parsed, err := time.ParseInLocation("2006-01-02", strings.TrimPrefix(hit, "cal:day:"), a.loc); err == nil {
+			a.mu.Lock()
+			a.calSelectedDay = parsed
+			a.calWeekAnchor = parsed
+			a.calMonth = time.Date(parsed.Year(), parsed.Month(), 1, 0, 0, 0, 0, a.loc)
+			a.mu.Unlock()
+			a.RenderNow(hal.RefreshGray)
+		}
+		return
+	}
+	if strings.HasPrefix(hit, "cal:jump:") {
+		if parsed, err := time.ParseInLocation("2006-01-02", strings.TrimPrefix(hit, "cal:jump:"), a.loc); err == nil {
+			a.mu.Lock()
+			a.calSelectedDay = parsed
+			a.calWeekAnchor = parsed
+			a.calMonth = time.Date(parsed.Year(), parsed.Month(), 1, 0, 0, 0, 0, a.loc)
+			a.mu.Unlock()
+			a.SetPage(ui.PageCalendar)
 		}
 		return
 	}
@@ -949,11 +993,18 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		}
 		a.mu.Unlock()
 		a.RenderNow(hal.RefreshGray)
+	case "cal:clear_day":
+		a.mu.Lock()
+		a.calSelectedDay = time.Time{}
+		a.mu.Unlock()
+		a.RenderNow(hal.RefreshGray)
 	case "cal:today":
 		a.mu.Lock()
 		now := time.Now().In(a.loc)
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, a.loc)
 		a.calMonth = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, a.loc)
-		a.calWeekAnchor = now
+		a.calWeekAnchor = today
+		a.calSelectedDay = today
 		a.mu.Unlock()
 		a.RenderNow(hal.RefreshGray)
 	case "act:refresh":
@@ -1009,8 +1060,40 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		default:
 			a.refreshMin = 15
 		}
+		nextM := a.refreshMin
+		a.cfg.Device.RefreshIntervalMin = nextM
 		a.mu.Unlock()
-		a.RenderNow(hal.RefreshFast)
+		updated := a.GetConfig()
+		updated.Device.RefreshIntervalMin = nextM
+		_ = config.Save(a.saveConfigPath(), updated)
+		a.ShowToast(fmt.Sprintf("后台数据同步间隔已设为：%d 分钟", nextM), 2*time.Second)
+	case "act:idle_lock_cycle":
+		a.mu.Lock()
+		switch a.idleLockSec {
+		case 60:
+			a.idleLockSec = 180
+		case 180:
+			a.idleLockSec = 300
+		case 300:
+			a.idleLockSec = 600
+		case 600:
+			a.idleLockSec = 1800
+		case 1800:
+			a.idleLockSec = 0
+		default:
+			a.idleLockSec = 60
+		}
+		nextSec := a.idleLockSec
+		a.cfg.Device.IdleToCoverSec = nextSec
+		a.mu.Unlock()
+		updated := a.GetConfig()
+		updated.Device.IdleToCoverSec = nextSec
+		_ = config.Save(a.saveConfigPath(), updated)
+		if nextSec <= 0 {
+			a.ShowToast("自动锁屏已设为：从不自动锁屏", 2*time.Second)
+		} else {
+			a.ShowToast(fmt.Sprintf("自动锁屏时间已设为：%d 分钟", nextSec/60), 2*time.Second)
+		}
 	case "act:cover_bl_cycle":
 		a.mu.Lock()
 		switch a.coverBacklightS {
@@ -1024,10 +1107,11 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 			a.coverBacklightS = 5
 		}
 		nextS := a.coverBacklightS
+		a.cfg.Device.CoverBacklightOffSec = nextS
 		a.mu.Unlock()
 		updated := a.GetConfig()
 		updated.Device.CoverBacklightOffSec = nextS
-		_ = config.Save(a.cfgPath, updated)
+		_ = config.Save(a.saveConfigPath(), updated)
 		if nextS < 0 {
 			a.ShowToast("封面背光已设为：常亮不自动熄灭", 2*time.Second)
 		} else {
@@ -1672,7 +1756,7 @@ func (a *App) Run(ctx context.Context) error {
 			now := time.Now().In(a.loc)
 			a.mu.Lock()
 			refreshDur := time.Duration(a.refreshMin) * time.Minute
-			idleSec := a.cfg.Device.IdleToCoverSec
+			idleSec := a.idleLockSec
 			idleElapsed := now.Sub(a.lastInteract)
 			curPage := a.page
 			a.mu.Unlock()
