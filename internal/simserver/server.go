@@ -83,7 +83,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Type string `json:"type"` // tap | swipe_left | swipe_right | power | lid_close | lid_open
+		Type string `json:"type"` // tap | swipe_left | swipe_right | swipe_up | swipe_down | power | lid_close | lid_open
 		X    int    `json:"x"`
 		Y    int    `json:"y"`
 	}
@@ -100,6 +100,10 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		ev.Type = hal.EventSwipeLeft
 	case "swipe_right":
 		ev.Type = hal.EventSwipeRight
+	case "swipe_up":
+		ev.Type = hal.EventSwipeUp
+	case "swipe_down":
+		ev.Type = hal.EventSwipeDown
 	case "lid_close":
 		ev.Type = hal.EventLidClose
 	case "lid_open":
@@ -204,9 +208,10 @@ const simulatorHTML = `<!doctype html>
     <div class="btn-grid">
       <button class="primary" onclick="sendInput('power')">电源键 (封面/唤醒)</button>
       <a href="/config" target="_blank" style="text-decoration:none;"><button class="primary" style="width:100%;background:#dbeafe;color:#111;border-color:#93c5fd;">配置服务器/额度/日程</button></a>
-      <button onclick="sendInput('swipe_left')">左滑切页</button>
-      <button onclick="sendInput('swipe_right')">右滑切页</button>
-      <button onclick="refreshScreen(true)">拉取最新帧</button>
+      <button class="primary" style="background:#e5e7eb;color:#111;border-color:#cbd5e1;" onclick="sendInput('swipe_down')">▼ 下拉控制中心</button>
+      <button onclick="sendInput('swipe_up')">▲ 收起控制中心</button>
+      <button onclick="sendInput('swipe_left')">左滑切页 / 翻页</button>
+      <button onclick="sendInput('swipe_right')">右滑切页 / 翻页</button>
     </div>
 
     <div>
@@ -219,11 +224,11 @@ const simulatorHTML = `<!doctype html>
     </div>
 
     <div class="hint">
-      <b>交互说明：</b><br/>
-      • 直接点击屏幕中的任意按钮、底栏或日历箭头<br/>
-      • 在屏幕上按住左右拖动模拟手势滑动<br/>
-      • 封面模式下点左右边缘可切封面，点中间唤醒<br/>
-      • 修改 <code>config.json</code> 后重启可接入你的真实 API
+      <b>KindleInkOS 2.0 交互说明：</b><br/>
+      • 顶部状态栏点击或从上向下拖动：呼出全局下拉控制中心<br/>
+      • 点击底栏「微读」：进入原生微信读书书架与 300 PPI 阅读器<br/>
+      • 阅读时点击右侧/左滑翻页，点击中央呼出工具栏 / 目录 / Aa 排版<br/>
+      • 封面模式下点左右边缘切封面，点中间唤醒
     </div>
   </div>
 
@@ -280,6 +285,10 @@ img.addEventListener('mouseup', (e) => {
   const dy = upY - downPt.y;
   downPt = null;
 
+  if (Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx)) {
+    sendInput(dy > 0 ? 'swipe_down' : 'swipe_up');
+    return;
+  }
   if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
     sendInput(dx < 0 ? 'swipe_left' : 'swipe_right');
     return;

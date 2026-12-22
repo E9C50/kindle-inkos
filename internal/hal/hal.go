@@ -85,11 +85,14 @@ type Network interface {
 	Status() WiFiStatus
 	EnsureConnected(timeout time.Duration) error
 	SetPowerSave(sleep bool) error
+	AirplaneMode() bool
+	SetAirplaneMode(on bool) error
 }
 
 type Launcher interface {
 	LaunchKOReader(scriptPath string) error
 	RestoreAmazonFramework() error
+	EnterUSBStorageMode() error
 }
 
 type System struct {

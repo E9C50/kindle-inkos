@@ -31,11 +31,21 @@ if (Test-Path 'config.json') {
 Copy-Item 'events.sample.json' 'dist/kindle-deploy/inkos/events.sample.json' -Force
 Copy-Item 'deploy/kpw3/inkos.sh' 'dist/kindle-deploy/inkos/inkos.sh' -Force
 Copy-Item 'deploy/kpw3/toggle_autostart.sh' 'dist/kindle-deploy/inkos/toggle_autostart.sh' -Force
+Copy-Item 'deploy/kpw3/install_standalone_boot.sh' 'dist/kindle-deploy/inkos/install_standalone_boot.sh' -Force
+Copy-Item 'deploy/kpw3/uninstall_standalone_boot.sh' 'dist/kindle-deploy/inkos/uninstall_standalone_boot.sh' -Force
 Copy-Item 'deploy/kpw3/upstart/inkos-autostart.conf' 'dist/kindle-deploy/inkos/inkos-autostart.conf' -Force
+Copy-Item 'deploy/kpw3/upstart/kindle-inkos-standalone.conf' 'dist/kindle-deploy/inkos/kindle-inkos-standalone.conf' -Force
 Copy-Item 'deploy/kpw3/kual/inkos/*' 'dist/kindle-deploy/extensions/inkos/' -Force
 
 # Convert shell scripts & upstart conf to LF line endings for Linux
-foreach ($f in @('dist/kindle-deploy/inkos/inkos.sh', 'dist/kindle-deploy/inkos/toggle_autostart.sh', 'dist/kindle-deploy/inkos/inkos-autostart.conf')) {
+foreach ($f in @(
+    'dist/kindle-deploy/inkos/inkos.sh',
+    'dist/kindle-deploy/inkos/toggle_autostart.sh',
+    'dist/kindle-deploy/inkos/install_standalone_boot.sh',
+    'dist/kindle-deploy/inkos/uninstall_standalone_boot.sh',
+    'dist/kindle-deploy/inkos/inkos-autostart.conf',
+    'dist/kindle-deploy/inkos/kindle-inkos-standalone.conf'
+)) {
     $txt = (Get-Content -Raw $f) -replace "`r`n", "`n"
     [System.IO.File]::WriteAllText((Resolve-Path $f).Path, $txt, (New-Object System.Text.UTF8Encoding($false)))
 }

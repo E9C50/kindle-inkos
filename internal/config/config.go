@@ -19,6 +19,13 @@ type Config struct {
 	Servers  []ServerConfig `json:"servers"`
 	Cover    CoverConfig    `json:"cover"`
 	Portal   PortalConfig   `json:"portal"`
+	WeRead   WeReadConfig   `json:"weread"`
+}
+
+type WeReadConfig struct {
+	APIKey        string   `json:"api_key,omitempty"`
+	Cookie        string   `json:"cookie,omitempty"`
+	LocalBookDirs []string `json:"local_book_dirs,omitempty"`
 }
 
 type DeviceConfig struct {
@@ -180,6 +187,9 @@ func Default() *Config {
 		Portal: PortalConfig{
 			Port: 8088,
 		},
+		WeRead: WeReadConfig{
+			LocalBookDirs: []string{"/mnt/us/documents", "./books"},
+		},
 		Weather: WeatherConfig{
 			Enabled:   true,
 			Provider:  "open-meteo",
@@ -289,6 +299,9 @@ func (c *Config) normalize(baseDir string) {
 	}
 	if c.Portal.Port <= 0 {
 		c.Portal.Port = 8088
+	}
+	if len(c.WeRead.LocalBookDirs) == 0 {
+		c.WeRead.LocalBookDirs = []string{"/mnt/us/documents", "./books"}
 	}
 	for i := range c.Servers {
 		if c.Servers[i].SSHPort <= 0 {

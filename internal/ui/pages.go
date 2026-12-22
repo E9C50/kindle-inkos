@@ -9,6 +9,8 @@ import (
 	"kindle-inkos/internal/config"
 	"kindle-inkos/internal/hal"
 	"kindle-inkos/internal/providers"
+	"kindle-inkos/internal/reader"
+	"kindle-inkos/internal/weread"
 )
 
 type Page int
@@ -20,6 +22,8 @@ const (
 	PageCover
 	PageSettings
 	PageServerConfig
+	PageWeReadShelf
+	PageReader
 )
 
 type RenderState struct {
@@ -41,34 +45,75 @@ type RenderState struct {
 	PortalRunning   bool
 	Config          *config.Config
 	Covers          *CoverManager
+
+	// Global OS controls (Control Center + Night Mode + Airplane Mode)
+	ControlCenterOpen bool
+	DarkMode          bool
+	AirplaneMode      bool
+
+	// Native WeRead Bookshelf state
+	WeReadLoggedIn  bool
+	WeReadUserName  string
+	WeReadBooks     []weread.Book
+	WeReadShelfPage int
+	LastReadBookID  string
+	WeReadQRActive  bool
+	WeReadQRURL     string
+	WeReadQRHint    string
+
+	// Native 300 PPI Reader state
+	ReaderBook       weread.Book
+	ReaderChapters   []weread.Chapter
+	ReaderChapIdx    int
+	ReaderChapTitle  string
+	ReaderPage       reader.Page
+	ReaderPageIdx    int
+	ReaderTotalPages int
+	ReaderBookPct    int
+	ReaderStyle      reader.StyleConfig
+	ReaderMenuOpen   bool
+	ReaderTOCOpen    bool
+	ReaderTOCPage    int
+	ReaderAaOpen     bool
 }
 
 func Render(c *Canvas, st RenderState) {
-	if st.Page == PageCover {
-		st.Covers.RenderCover(c, st.Config.Cover, st.Snapshot, st.Battery, st.Now, st.CoverIndex)
-		return
-	}
-
-	c.Clear(InkWhite)
-	drawStatusBar(c, st)
-
 	switch st.Page {
-	case PageDashboard:
-		drawDashboardPage(c, st)
-	case PageCalendar:
-		drawCalendarPage(c, st)
-	case PageMonitors:
-		drawMonitorsPage(c, st)
-	case PageSettings:
-		drawSettingsPage(c, st)
-	case PageServerConfig:
-		drawServerConfigPage(c, st)
+	case PageCover:
+		st.Covers.RenderCover(c, st.Config.Cover, st.Snapshot, st.Battery, st.Now, st.CoverIndex)
+	case PageReader:
+		drawReaderPage(c, st)
+	default:
+		c.Clear(InkWhite)
+		drawStatusBar(c, st)
+
+		switch st.Page {
+		case PageDashboard:
+			drawDashboardPage(c, st)
+		case PageCalendar:
+			drawCalendarPage(c, st)
+		case PageMonitors:
+			drawMonitorsPage(c, st)
+		case PageSettings:
+			drawSettingsPage(c, st)
+		case PageServerConfig:
+			drawServerConfigPage(c, st)
+		case PageWeReadShelf:
+			drawWeReadShelfPage(c, st)
+		}
+
+		drawBottomDock(c, st.Page)
 	}
 
+	if st.ControlCenterOpen {
+		DrawControlCenter(c, st)
+	}
 	if st.StatusToast != "" {
 		drawToast(c, st.StatusToast)
 	}
-	drawBottomDock(c, st.Page)
+	if st.DarkMode {
+		c.ApplyDarkMode()
+	}
 }
 
 func drawStatusBar(c *Canvas, st RenderState) {
@@ -76,22 +121,29 @@ func drawStatusBar(c *Canvas, st RenderState) {
 	c.FillRect(0, 0, w, 62, InkWhite)
 	c.HLine(0, 62, w, 2, InkBlack)
 
-	// Left: OS badge + date
+	// Tap anywhere on the top status bar to pull down Global Control Center
+	c.AddHit("cc:open", 0, 0, w, 62)
+
+	// Left: OS badge + date + pull-down cue
 	c.DrawPill(28, 12, "INK·OS", 18, InkBlack, InkWhite, false)
 	c.DrawText(142, 18, formatCNDate(st.Now)+" "+weekdayCN(st.Now.Weekday()), FontBold, 24, InkBlack)
+	c.DrawText(400, 21, "控制中心 ▼", FontRegular, 18, InkMid)
 
-	// Right: Sync time + WiFi + Frontlight + Battery
+	// Right: Sync time + Airplane/WiFi + Frontlight + Battery
 	syncText := "未同步"
 	if !st.Snapshot.SyncedAt.IsZero() {
 		syncText = "同步 " + st.Snapshot.SyncedAt.Format("15:04")
 	}
-	c.DrawTextRight(w-325, 20, syncText, FontMono, 20, InkMid)
+	c.DrawTextRight(w-332, 20, syncText, FontMono, 20, InkMid)
 
-	c.DrawWiFiIcon(w-292, 42, st.WiFi.Connected)
+	if st.AirplaneMode {
+		c.DrawPill(w-322, 14, "飞行", 17, InkBlack, InkWhite, false)
+	} else {
+		c.DrawWiFiIcon(w-292, 42, st.WiFi.Connected)
+	}
 
 	flLabel := fmt.Sprintf("光:%d", st.Frontlight)
 	c.DrawTextRight(w-182, 20, flLabel, FontMono, 20, InkDark)
-	c.AddHit("act:frontlight_cycle", w-255, 4, 80, 56)
 
 	c.DrawBatteryIcon(w-162, 20, st.Battery.Percent, st.Battery.Charging)
 	battStr := "--%"
@@ -112,21 +164,20 @@ func drawBottomDock(c *Canvas, active Page) {
 		label string
 		sub   string
 		page  Page
-		isAct bool
 	}{
-		{"nav:dashboard", "概览", "HOME", PageDashboard, false},
-		{"nav:calendar", "日历", "PLAN", PageCalendar, false},
-		{"nav:monitors", "监控", "STAT", PageMonitors, false},
-		{"act:weread", "微读", "BOOK", Page(-1), true},
-		{"nav:cover", "封面", "SLEEP", PageCover, false},
-		{"nav:settings", "设置", "SYS", PageSettings, false},
+		{"nav:dashboard", "概览", "HOME", PageDashboard},
+		{"nav:calendar", "日历", "PLAN", PageCalendar},
+		{"nav:monitors", "监控", "STAT", PageMonitors},
+		{"nav:weread", "微读", "BOOK", PageWeReadShelf},
+		{"nav:cover", "封面", "SLEEP", PageCover},
+		{"nav:settings", "设置", "SYS", PageSettings},
 	}
 
 	slotW := (w - 32) / len(items)
 	for i, it := range items {
 		x := 16 + i*slotW
 		bx, by, bw, bh := x+6, dockY+14, slotW-12, 80
-		isActive := !it.isAct && (active == it.page || (active == PageServerConfig && it.page == PageSettings))
+		isActive := active == it.page || (active == PageServerConfig && it.page == PageSettings)
 		if isActive {
 			c.FillRoundedRect(bx, by, bw, bh, 14, InkBlack)
 			c.DrawTextCentered(bx+bw/2, by+14, it.label, FontBold, 28, InkWhite)
@@ -174,7 +225,7 @@ func drawDashboardPage(c *Canvas, st RenderState) {
 	c.DrawPill(pad+188, heroY+226, "省电封面", 20, InkTint, InkBlack, true)
 	c.AddHit("nav:cover", pad+184, heroY+220, 148, 48)
 	c.DrawPill(pad+344, heroY+226, "微信读书", 20, InkBlack, InkWhite, false)
-	c.AddHit("act:weread", pad+340, heroY+220, 148, 48)
+	c.AddHit("nav:weread", pad+340, heroY+220, 148, 48)
 
 	// Right Weather Card
 	wx := pad + clockW + 20
@@ -756,15 +807,16 @@ func drawSettingsPage(c *Canvas, st RenderState) {
 	c.DrawText(pad+24, y+182, "将任意 .png / .jpg 图片放入 covers/ 目录即可自动 16 阶抖动显示", FontRegular, 20, InkMid)
 	y += 258
 
-	// Card 3: Server & Data Source Configuration + Reading / System Switch
+	// Card 3: Server & Data Source Configuration + Standalone OS / USB / Recovery
 	c.FillRoundedRect(pad, y, w, 250, 16, InkTint)
 	c.StrokeRoundedRect(pad, y, w, 250, 16, 2, InkBlack)
-	c.DrawText(pad+24, y+18, "服务器数据源配置 · 阅读与系统切换", FontBold, 26, InkBlack)
-	c.DrawText(pad+24, y+54, fmt.Sprintf("当前模式: %s  ·  点击配置服务器监控 / AI 额度 / 日程（支持手机扫码配网）", hubModeLabelCN(st.Config.Hub.Mode)), FontRegular, 20, InkDark)
+	c.DrawText(pad+24, y+18, "服务器数据源配置 · 独立系统与 USB 传输", FontBold, 26, InkBlack)
+	c.DrawText(pad+24, y+54, fmt.Sprintf("当前模式: %s  ·  原生微信读书与下拉控制中心已内建（零第三方依赖）", hubModeLabelCN(st.Config.Hub.Mode)), FontRegular, 20, InkDark)
 
-	drawActionBtn(c, pad+24, y+92, w-48, 62, "配置服务器与数据源（直连 SSH / 聚合服务器 / 扫码配网）", true, "nav:server_config")
-	drawActionBtn(c, pad+24, y+168, 466, 62, "启动微信读书 (KOReader)", false, "act:weread")
-	drawActionBtn(c, pad+514, y+168, 470, 62, "恢复亚马逊原厂界面 / USB传书", false, "act:restore_amazon")
+	drawActionBtn(c, pad+24, y+92, w-48, 62, "配置服务器与数据源（直连 SSH / 聚合服务器 / 手机扫码配网）", true, "nav:server_config")
+	drawActionBtn(c, pad+24, y+168, 306, 62, "打开下拉控制中心", false, "cc:open")
+	drawActionBtn(c, pad+344, y+168, 310, 62, "USB 传书存储模式", false, "cc:usb_mode")
+	drawActionBtn(c, pad+668, y+168, 316, 62, "临时返回原厂系统", false, "act:restore_amazon")
 	y += 268
 
 	// Card 4: Hardware & Runtime Telemetry

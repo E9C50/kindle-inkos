@@ -1,9 +1,10 @@
 #!/bin/sh
-# KindleInkOS - Userland Firmware Takeover Script for Kindle Paperwhite 3 (Wario, Linux 3.0.35)
+# KindleInkOS 2.0 - Standalone Userland OS Launcher for Kindle Paperwhite 3 (Wario, Linux 3.0.35)
 # Safety guarantees:
 #   1. Never flashes kernel/bootloader partitions (100% reversible, zero brick risk)
-#   2. Kill switch: touch /mnt/us/DISABLE_INKOS to bypass takeover and boot stock Amazon UI
+#   2. Kill switch: touch /mnt/us/DISABLE_INKOS to bypass InkOS and boot stock Amazon UI
 #   3. Crash-loop guard: 3 rapid failures automatically restore stock Amazon framework
+#   4. Keeps volumd (USB storage), wifid (Wi-Fi), powerd (battery/RTC) running cleanly
 
 export PATH="/var/local/kmc/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH}"
 INKOS_DIR="/mnt/us/inkos"
@@ -12,17 +13,25 @@ INKOS_CFG="${INKOS_DIR}/config.json"
 LOG_FILE="${INKOS_DIR}/inkos.log"
 KILL_SWITCH="/mnt/us/DISABLE_INKOS"
 PID_FILE="/var/run/inkos.pid"
+STANDALONE_MODE=0
+
+if [ "$1" = "--standalone" ]; then
+    STANDALONE_MODE=1
+fi
 
 if [ -f "${KILL_SWITCH}" ]; then
-    echo "[InkOS] Kill switch detected (${KILL_SWITCH}), aborting takeover." >> "${LOG_FILE}"
+    echo "[InkOS] Kill switch detected (${KILL_SWITCH}), restoring stock Amazon UI." >> "${LOG_FILE}"
+    initctl emit inkos_start_stock_ui 2>/dev/null || true
+    start lab126_gui 2>/dev/null || true
+    start framework 2>/dev/null || true
     exit 0
 fi
 
 if [ ! -x "${INKOS_BIN}" ]; then
-    chmod +x "${INKOS_BIN}" 2>/dev/null
+    chmod +x "${INKOS_BIN}" 2>/dev/null || true
 fi
 # Ensure /mnt/us (vfat) is mounted with exec permission so static ARMv7 ELF can run directly
-/bin/mount -o remount,exec /mnt/us 2>/dev/null
+/bin/mount -o remount,exec /mnt/us 2>/dev/null || true
 
 if [ ! -f "${INKOS_CFG}" ] && [ -f "${INKOS_DIR}/config.example.json" ]; then
     cp "${INKOS_DIR}/config.example.json" "${INKOS_CFG}"
@@ -36,26 +45,31 @@ echo $$ > "${PID_FILE}"
 
 restore_stock() {
     echo "[InkOS] Restoring stock Amazon UI framework..." >> "${LOG_FILE}"
-    lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null
-    start lab126_gui 2>/dev/null
-    start framework 2>/dev/null
+    lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null || true
+    initctl emit inkos_start_stock_ui 2>/dev/null || true
+    start lab126_gui 2>/dev/null || true
+    start framework 2>/dev/null || true
     rm -f "${PID_FILE}"
 }
 
-stop_amazon_bloat() {
-    echo "[InkOS] Stopping Amazon Java framework and background indexers..." >> "${LOG_FILE}"
-    lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
+prepare_standalone_env() {
+    echo "[InkOS] Preparing standalone environment (standalone=${STANDALONE_MODE})..." >> "${LOG_FILE}"
+    lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null || true
+    # Keep USB transfer & Wi-Fi hardware daemons available even without Amazon UI
+    start volumd 2>/dev/null || true
+    start wifid 2>/dev/null || true
+    # Ensure Amazon Java framework and background indexers are stopped
     for svc in framework lab126_gui webreader otaupd todo tmd scanner indexer; do
-        stop "${svc}" 2>/dev/null
+        stop "${svc}" 2>/dev/null || true
     done
     # Drop filesystem caches after stopping Java CVM to free ~250MB RAM
     sync
-    echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+    echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
 }
 
 trap 'restore_stock; exit 0' INT TERM
 
-stop_amazon_bloat
+prepare_standalone_env
 
 cd "${INKOS_DIR}" || exit 1
 
@@ -71,7 +85,7 @@ while true; do
     EXIT_CODE=$?
     END_TS=$(date +%s)
 
-    # Normal clean exit (e.g., user tapped "恢复亚马逊原厂界面")
+    # Normal clean exit (e.g., user tapped "临时返回原厂系统")
     if [ "${EXIT_CODE}" -eq 0 ]; then
         rm -f "${PID_FILE}"
         exit 0

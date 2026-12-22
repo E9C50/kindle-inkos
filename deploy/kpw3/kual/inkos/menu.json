@@ -1,25 +1,25 @@
 {
   "items": [
     {
-      "name": "KindleInkOS 固件系统",
+      "name": "KindleInkOS 2.0 独立系统",
       "priority": 1,
       "items": [
         {
-          "name": "启动 InkOS 接管模式（停用亚马逊框架）",
+          "name": "立即启动 KindleInkOS 2.0（原生微信读书 + 控制中心）",
           "priority": 1,
           "action": "/mnt/us/inkos/inkos.sh &",
           "exitmenu": true
         },
         {
-          "name": "启用开机自动进入 InkOS（含15秒安全窗）",
+          "name": "安装开机直进独立系统（彻底跳过亚马逊原厂界面）",
           "priority": 2,
-          "action": "/mnt/us/inkos/toggle_autostart.sh enable",
+          "action": "/mnt/us/inkos/install_standalone_boot.sh",
           "exitmenu": false
         },
         {
-          "name": "关闭开机自动进入 InkOS",
+          "name": "卸载开机直进（恢复原厂开机引导）",
           "priority": 3,
-          "action": "/mnt/us/inkos/toggle_autostart.sh disable",
+          "action": "/mnt/us/inkos/uninstall_standalone_boot.sh",
           "exitmenu": false
         },
         {

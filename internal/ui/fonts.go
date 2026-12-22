@@ -173,6 +173,15 @@ func (fb *FontBook) MeasureString(style FontStyle, sizePx int, text string) int 
 	return total.Round()
 }
 
+// MeasureText implements reader.Measurer without coupling internal/reader to internal/ui.
+func (fb *FontBook) MeasureText(bold bool, sizePx int, text string) int {
+	style := FontRegular
+	if bold {
+		style = FontBold
+	}
+	return fb.MeasureString(style, sizePx, text)
+}
+
 func (fb *FontBook) Truncate(style FontStyle, sizePx int, text string, maxWidth int) string {
 	if maxWidth <= 0 || fb.MeasureString(style, sizePx, text) <= maxWidth {
 		return text

@@ -3,7 +3,10 @@ package ui
 import (
 	"image"
 	"image/color"
+	_ "image/jpeg"
+	_ "image/png"
 	"math"
+	"os"
 
 	"github.com/skip2/go-qrcode"
 	"golang.org/x/image/draw"
@@ -31,9 +34,10 @@ type HitRegion struct {
 }
 
 type Canvas struct {
-	Img   *image.Gray
-	Fonts *FontBook
-	Hits  []HitRegion
+	Img           *image.Gray
+	Fonts         *FontBook
+	Hits          []HitRegion
+	NoInvertRects []image.Rectangle
 }
 
 func NewCanvas(w, h int, fonts *FontBook) *Canvas {
@@ -55,6 +59,7 @@ func (c *Canvas) Clear(v uint8) {
 		c.Img.Pix[i] = v
 	}
 	c.Hits = c.Hits[:0]
+	c.NoInvertRects = c.NoInvertRects[:0]
 }
 
 func (c *Canvas) AddHit(id string, x, y, w, h int) {
@@ -605,4 +610,167 @@ func (c *Canvas) DrawQRCode(x, y, size int, content string) {
 		}
 	}
 	c.StrokeRect(x, y, size, size, 2, InkBlack)
+	// Preserve QR code polarity in Global Dark Mode so phone cameras/WeChat scan reliably
+	c.NoInvertRects = append(c.NoInvertRects, image.Rect(x-6, y-6, x+size+6, y+size+6))
+}
+
+// HitRect returns the bounding rectangle of the latest registered hit region matching id.
+func (c *Canvas) HitRect(id string) (image.Rectangle, bool) {
+	for i := len(c.Hits) - 1; i >= 0; i-- {
+		if c.Hits[i].ID == id {
+			return c.Hits[i].Rect, true
+		}
+	}
+	return image.Rectangle{}, false
+}
+
+// DimRect applies a subtle 300 PPI e-ink checkerboard dim scrim behind drawers and overlays.
+func (c *Canvas) DimRect(x, y, w, h int) {
+	x0 := clampInt(x, 0, c.Width())
+	y0 := clampInt(y, 0, c.Height())
+	x1 := clampInt(x+w, 0, c.Width())
+	y1 := clampInt(y+h, 0, c.Height())
+	for py := y0; py < y1; py++ {
+		off := py * c.Img.Stride
+		for px := x0; px < x1; px++ {
+			if (px+py)&1 == 0 {
+				v := int(c.Img.Pix[off+px])
+				c.Img.Pix[off+px] = uint8(v * 5 / 10)
+			}
+		}
+	}
+}
+
+// ApplyDarkMode cleanly inverts the entire monochrome e-ink framebuffer into night mode
+// (white text on deep black background) while keeping registered QR codes black-on-white.
+func (c *Canvas) ApplyDarkMode() {
+	w, h := c.Width(), c.Height()
+	keep := c.NoInvertRects
+	for py := 0; py < h; py++ {
+		off := py * c.Img.Stride
+		for px := 0; px < w; px++ {
+			skip := false
+			for _, r := range keep {
+				if px >= r.Min.X && px < r.Max.X && py >= r.Min.Y && py < r.Max.Y {
+					skip = true
+					break
+				}
+			}
+			if !skip {
+				c.Img.Pix[off+px] = 255 - c.Img.Pix[off+px]
+			}
+		}
+	}
+	// Draw a crisp white quiet border around preserved QR codes on dark background
+	for _, r := range keep {
+		c.StrokeRect(r.Min.X, r.Min.Y, r.Dx(), r.Dy(), 4, InkWhite)
+	}
+}
+
+// DrawImageRect aspect-fills an image into (x, y, w, h) with 16-level Floyd-Steinberg dithering.
+func (c *Canvas) DrawImageRect(x, y, w, h int, src image.Image) {
+	if src == nil || w <= 0 || h <= 0 {
+		return
+	}
+	sb := src.Bounds()
+	srcW, srcH := sb.Dx(), sb.Dy()
+	if srcW <= 0 || srcH <= 0 {
+		return
+	}
+	dstRatio := float64(w) / float64(h)
+	srcRatio := float64(srcW) / float64(srcH)
+	crop := sb
+	if srcRatio > dstRatio {
+		newW := int(math.Round(float64(srcH) * dstRatio))
+		off := (srcW - newW) / 2
+		crop = image.Rect(sb.Min.X+off, sb.Min.Y, sb.Min.X+off+newW, sb.Max.Y)
+	} else {
+		newH := int(math.Round(float64(srcW) / dstRatio))
+		off := (srcH - newH) / 2
+		crop = image.Rect(sb.Min.X, sb.Min.Y+off, sb.Max.X, sb.Min.Y+off+newH)
+	}
+	scaled := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.CatmullRom.Scale(scaled, scaled.Bounds(), src, crop, draw.Over, nil)
+
+	buf := make([]float64, w*h)
+	for py := 0; py < h; py++ {
+		for px := 0; px < w; px++ {
+			off := scaled.PixOffset(px, py)
+			buf[py*w+px] = 0.299*float64(scaled.Pix[off]) + 0.587*float64(scaled.Pix[off+1]) + 0.114*float64(scaled.Pix[off+2])
+		}
+	}
+	for py := 0; py < h; py++ {
+		for px := 0; px < w; px++ {
+			idx := py*w + px
+			oldVal := clampFloat(buf[idx], 0, 255)
+			newVal := math.Round(oldVal/17.0) * 17.0
+			errVal := oldVal - newVal
+			c.SetPx(x+px, y+py, uint8(clampFloat(newVal, 0, 255)))
+			if px+1 < w {
+				buf[idx+1] += errVal * 7.0 / 16.0
+			}
+			if py+1 < h {
+				if px > 0 {
+					buf[idx+w-1] += errVal * 3.0 / 16.0
+				}
+				buf[idx+w] += errVal * 5.0 / 16.0
+				if px+1 < w {
+					buf[idx+w+1] += errVal * 1.0 / 16.0
+				}
+			}
+		}
+	}
+}
+
+// DrawBookCoverThumb renders a dithered WeRead cover image if cached on disk,
+// or an editorial publisher-grade typographic jacket fallback for demo/local books.
+func (c *Canvas) DrawBookCoverThumb(x, y, w, h int, imgPath, title, author, format string) {
+	// Subtle paper-stack shadow
+	c.FillRoundedRect(x+6, y+6, w, h, 8, InkRule)
+	c.FillRoundedRect(x, y, w, h, 8, InkWhite)
+
+	if imgPath != "" {
+		if f, err := os.Open(imgPath); err == nil {
+			img, _, decErr := image.Decode(f)
+			_ = f.Close()
+			if decErr == nil && img != nil {
+				c.DrawImageRect(x+2, y+2, w-4, h-4, img)
+				c.StrokeRect(x, y, w, h, 2, InkBlack)
+				return
+			}
+		}
+	}
+
+	// Editorial monochrome book jacket fallback
+	c.FillRect(x, y, w, h, InkTint)
+	c.FillRect(x, y, 16, h, InkDark) // book spine
+	c.VLine(x+22, y+8, h-16, 1, InkRule)
+	c.StrokeRect(x, y, w, h, 2, InkBlack)
+
+	// Top editorial band
+	tag := "微信读书"
+	if format == "local" {
+		tag = "本地电子书"
+	} else if format == "demo" {
+		tag = "精选样章"
+	}
+	c.FillRect(x+32, y+22, w-52, 28, InkBlack)
+	c.DrawTextCentered(x+32+(w-52)/2, y+26, tag, FontBold, 17, InkWhite)
+
+	// Wrapped bold title inside jacket
+	tx, ty, maxW := x+34, y+70, w-56
+	runes := []rune(title)
+	lineCount := 0
+	for len(runes) > 0 && lineCount < 4 {
+		cut := len(runes)
+		for cut > 1 && c.Fonts.MeasureString(FontBold, 25, string(runes[:cut])) > maxW {
+			cut--
+		}
+		c.DrawText(tx, ty+lineCount*34, string(runes[:cut]), FontBold, 25, InkBlack)
+		runes = runes[cut:]
+		lineCount++
+	}
+
+	c.HLine(x+34, y+h-62, w-56, 2, InkBlack)
+	c.DrawTextTrunc(x+34, y+h-46, w-56, author, FontRegular, 19, InkDark)
 }

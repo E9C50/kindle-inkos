@@ -140,16 +140,51 @@ func (p *SimPower) SuspendUntil(d time.Duration) error {
 	return nil
 }
 
-type SimNetwork struct{}
+type SimNetwork struct {
+	mu       sync.Mutex
+	airplane bool
+	wifiOff  bool
+}
 
 func NewSimNetwork() *SimNetwork { return &SimNetwork{} }
 
 func (n *SimNetwork) Status() WiFiStatus {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.airplane || n.wifiOff {
+		return WiFiStatus{Connected: false, SSID: "", IP: ""}
+	}
 	return WiFiStatus{Connected: true, SSID: "WiFi-5G", IP: "192.168.1.88", RSSI: -48}
 }
 
-func (n *SimNetwork) EnsureConnected(_ time.Duration) error { return nil }
-func (n *SimNetwork) SetPowerSave(_ bool) error             { return nil }
+func (n *SimNetwork) EnsureConnected(_ time.Duration) error {
+	n.mu.Lock()
+	n.airplane = false
+	n.wifiOff = false
+	n.mu.Unlock()
+	return nil
+}
+
+func (n *SimNetwork) SetPowerSave(sleep bool) error {
+	n.mu.Lock()
+	n.wifiOff = sleep
+	n.mu.Unlock()
+	return nil
+}
+
+func (n *SimNetwork) AirplaneMode() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.airplane
+}
+
+func (n *SimNetwork) SetAirplaneMode(on bool) error {
+	n.mu.Lock()
+	n.airplane = on
+	n.wifiOff = on
+	n.mu.Unlock()
+	return nil
+}
 
 type SimLauncher struct {
 	OnLaunchKOReader func()
@@ -170,6 +205,10 @@ func (l *SimLauncher) RestoreAmazonFramework() error {
 		return nil
 	}
 	return fmt.Errorf("模拟器模式：在真实 Kindle 上将恢复亚马逊原厂界面")
+}
+
+func (l *SimLauncher) EnterUSBStorageMode() error {
+	return fmt.Errorf("USB 传书就绪：真实 Kindle 插入数据线即可直接导出磁盘（无需原厂界面）")
 }
 
 func NewSimSystem(width, height, defaultFL int, onPresent func([]byte, RefreshMode)) (*System, *SimDisplay, *SimInput, *SimLauncher) {

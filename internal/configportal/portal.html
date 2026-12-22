@@ -231,6 +231,27 @@
     </div>
   </div>
 
+  <div class="card">
+    <h2>6. 原生微信读书凭据（可选，推荐直接在 Kindle 屏幕扫码登录）</h2>
+    <div class="grid">
+      <div>
+        <label>微信读书 Skill API Key（可选）</label>
+        <input id="wr_key" type="password" placeholder="在微信读书 App → 我 → 设置 → 微信读书 Skill 获取" />
+      </div>
+      <div>
+        <label>本地书库扫描目录（逗号分隔，支持 .epub / .txt）</label>
+        <input id="wr_dirs" placeholder="/mnt/us/documents, ./books" />
+      </div>
+      <div class="full">
+        <label>微信读书网页版 Cookie（可选，用于手动补充章节读取会话）</label>
+        <textarea id="wr_cookie" placeholder="wr_vid=...; wr_skey=...; wr_rt=..."></textarea>
+      </div>
+    </div>
+    <div class="hint">
+      <b>说明：</b>KindleInkOS 2.0 已彻底自研微信读书官方协议客户端，无需 KOReader。最简单方式是在 Kindle 的「微读」页点击「微信扫码登录」；若扫码后未自动带出 Skill API Key，可在此处粘贴一次。
+    </div>
+  </div>
+
   <div style="display:flex;justify-content:flex-end;gap:10px;">
     <button class="btn primary" style="padding:12px 26px;font-size:15px;" onclick="saveAll()">保存全部配置并立即刷新 Kindle</button>
   </div>
@@ -284,6 +305,11 @@ async function loadAll() {
   document.getElementById('cov_rot').value = cfg.cover.rotate_mode || 'daily';
   document.getElementById('cov_ov').value = cfg.cover.overlay || 'minimal';
   document.getElementById('cov_quote').value = cfg.cover.quote || '';
+
+  cfg.weread = cfg.weread || {};
+  document.getElementById('wr_key').value = cfg.weread.api_key || '';
+  document.getElementById('wr_cookie').value = cfg.weread.cookie || '';
+  document.getElementById('wr_dirs').value = (cfg.weread.local_book_dirs || ['/mnt/us/documents', './books']).join(', ');
 
   renderServers();
   loadCovers();
@@ -407,6 +433,11 @@ async function saveAll() {
   cfg.cover.rotate_mode = document.getElementById('cov_rot').value;
   cfg.cover.overlay = document.getElementById('cov_ov').value;
   cfg.cover.quote = document.getElementById('cov_quote').value.trim();
+
+  cfg.weread = cfg.weread || {};
+  cfg.weread.api_key = document.getElementById('wr_key').value.trim();
+  cfg.weread.cookie = document.getElementById('wr_cookie').value.trim();
+  cfg.weread.local_book_dirs = document.getElementById('wr_dirs').value.split(',').map(s=>s.trim()).filter(Boolean);
 
   const res = await fetch('/api/config', {
     method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(cfg)

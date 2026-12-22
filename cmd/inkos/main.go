@@ -96,6 +96,21 @@ func exportAllPages(cfgPath string, cfg *config.Config, dir string, offline bool
 		cancel()
 	}
 
+	savePNG := func(name string) error {
+		outPath := filepath.Join(dir, name)
+		f, err := os.Create(outPath)
+		if err != nil {
+			return err
+		}
+		if err := png.Encode(f, application.CurrentImage()); err != nil {
+			_ = f.Close()
+			return err
+		}
+		_ = f.Close()
+		fmt.Printf("Exported %s\n", outPath)
+		return nil
+	}
+
 	pages := []struct {
 		name string
 		page ui.Page
@@ -109,33 +124,58 @@ func exportAllPages(cfgPath string, cfg *config.Config, dir string, offline bool
 	}
 	for _, p := range pages {
 		application.SetPage(p.page)
-		outPath := filepath.Join(dir, p.name)
-		f, err := os.Create(outPath)
-		if err != nil {
+		if err := savePNG(p.name); err != nil {
 			return err
 		}
-		if err := png.Encode(f, application.CurrentImage()); err != nil {
-			_ = f.Close()
-			return err
-		}
-		_ = f.Close()
-		fmt.Printf("Exported %s\n", outPath)
 	}
-	// Also export built-in cover variants 2 & 3 for visual verification
+	// Built-in cover variants 2 & 3
 	application.SetPage(ui.PageCover)
 	for _, cov := range []string{"04_cover_flip.png", "04_cover_ink.png"} {
 		application.HandleEvent(context.Background(), hal.InputEvent{Type: hal.EventSwipeLeft})
-		outPath := filepath.Join(dir, cov)
-		f, err := os.Create(outPath)
-		if err != nil {
+		if err := savePNG(cov); err != nil {
 			return err
 		}
-		if err := png.Encode(f, application.CurrentImage()); err != nil {
-			_ = f.Close()
-			return err
-		}
-		_ = f.Close()
-		fmt.Printf("Exported %s\n", outPath)
 	}
+
+	// KindleInkOS 2.0 screens: Pull-Down Control Center, WeRead Shelf, QR Login, Reader, Toolbar, TOC, Aa, Dark Mode
+	application.SetPage(ui.PageDashboard)
+	application.SetControlCenter(true)
+	if err := savePNG("07_control_center.png"); err != nil {
+		return err
+	}
+	application.SetControlCenter(false)
+
+	application.SetPage(ui.PageWeReadShelf)
+	if err := savePNG("08_weread_shelf.png"); err != nil {
+		return err
+	}
+	application.SetPreviewQR(true, "https://weread.qq.com/web/confirm?uid=demo-inkos-2026", "请使用手机微信扫描上方二维码")
+	if err := savePNG("09_weread_qr.png"); err != nil {
+		return err
+	}
+	application.SetPreviewQR(false, "", "")
+
+	application.OpenBookByIndex(context.Background(), 0)
+	if err := savePNG("10_reader_page.png"); err != nil {
+		return err
+	}
+	application.SetReaderOverlays(true, false, false)
+	if err := savePNG("11_reader_toolbar.png"); err != nil {
+		return err
+	}
+	application.SetReaderOverlays(false, false, true)
+	if err := savePNG("12_reader_aa.png"); err != nil {
+		return err
+	}
+	application.SetReaderOverlays(false, true, false)
+	if err := savePNG("13_reader_toc.png"); err != nil {
+		return err
+	}
+	application.SetReaderOverlays(false, false, false)
+	application.SetDarkMode(true)
+	if err := savePNG("14_reader_dark.png"); err != nil {
+		return err
+	}
+	application.SetDarkMode(false)
 	return nil
 }

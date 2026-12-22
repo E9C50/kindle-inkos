@@ -151,9 +151,28 @@ func (p *KindlePower) SuspendUntil(d time.Duration) error {
 	return nil
 }
 
-type KindleNetwork struct{}
+type KindleNetwork struct {
+	airplane bool
+}
 
-func NewKindleNetwork() *KindleNetwork { return &KindleNetwork{} }
+func NewKindleNetwork() *KindleNetwork {
+	kn := &KindleNetwork{}
+	if out, err := exec.Command("lipc-get-prop", "com.lab126.cmd", "wirelessEnable").Output(); err == nil {
+		if strings.TrimSpace(string(out)) == "0" {
+			kn.airplane = true
+		}
+	}
+	return kn
+}
+
+func (n *KindleNetwork) AirplaneMode() bool {
+	return n.airplane
+}
+
+func (n *KindleNetwork) SetAirplaneMode(on bool) error {
+	n.airplane = on
+	return n.SetPowerSave(on)
+}
 
 func (n *KindleNetwork) Status() WiFiStatus {
 	st := WiFiStatus{}
@@ -238,9 +257,20 @@ func (l *KindleLauncher) LaunchKOReader(scriptPath string) error {
 }
 
 func (l *KindleLauncher) RestoreAmazonFramework() error {
+	_ = exec.Command("lipc-set-prop", "com.lab126.powerd", "preventScreenSaver", "0").Run()
+	_ = exec.Command("initctl", "emit", "inkos_start_stock_ui").Run()
 	_ = exec.Command("start", "lab126_gui").Run()
 	_ = exec.Command("start", "framework").Run()
 	os.Exit(0)
+	return nil
+}
+
+// EnterUSBStorageMode ensures Kindle's native volumd daemon is active so plugging USB
+// exports /mnt/us as a standard USB flash drive even without Amazon's Java UI running.
+func (l *KindleLauncher) EnterUSBStorageMode() error {
+	_ = exec.Command("sync").Run()
+	_ = exec.Command("start", "volumd").Run()
+	_ = exec.Command("lipc-set-prop", "com.lab126.volumd", "usbExport", "1").Run()
 	return nil
 }
 
