@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,26 +60,42 @@ func (p *Portal) Mount(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc("/api/covers", p.handleCovers)
 }
 
-// StartStandalone launches the built-in Kindle Wi-Fi Web Config Portal on :port.
+// StartStandalone launches the built-in Kindle Wi-Fi Web Config Portal on IPv4 0.0.0.0:port
+// and opens KPW3's iptables INPUT rule so phones on the same Wi-Fi can reach it immediately.
 func (p *Portal) StartStandalone() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.running {
+		openFirewallPort(p.port)
 		return nil
 	}
 	mux := http.NewServeMux()
 	p.Mount(mux, "/")
+	mux.HandleFunc("/config", p.handlePage)
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	addr := fmt.Sprintf("0.0.0.0:%d", p.port)
+	ln, err := net.Listen("tcp4", addr)
+	if err != nil {
+		log.Printf("[Portal] tcp4 listen %s failed: %v", addr, err)
+		return err
+	}
+
+	openFirewallPort(p.port)
 
 	srv := &http.Server{
-		Addr:    fmt.Sprintf("0.0.0.0:%d", p.port),
-		Handler: mux,
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 	p.srv = srv
 	p.running = true
 	go func() {
-		log.Printf("[Portal] Kindle Wi-Fi Web Config Portal listening on :%d", p.port)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("[Portal] listen error: %v", err)
+		log.Printf("[Portal] Kindle Wi-Fi Web Config Portal listening on %s (IPv4 + firewall open)", addr)
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("[Portal] serve error: %v", err)
 			p.mu.Lock()
 			p.running = false
 			p.mu.Unlock()
@@ -93,6 +110,7 @@ func (p *Portal) StopStandalone() {
 	p.srv = nil
 	p.running = false
 	p.mu.Unlock()
+	closeFirewallPort(p.port)
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -102,7 +120,9 @@ func (p *Portal) StopStandalone() {
 }
 
 func (p *Portal) handlePage(w http.ResponseWriter, r *http.Request) {
+	log.Printf("[Portal] %s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	_, _ = io.WriteString(w, portalHTML)
 }
 

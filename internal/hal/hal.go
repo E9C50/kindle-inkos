@@ -93,6 +93,8 @@ type Launcher interface {
 	LaunchKOReader(scriptPath string) error
 	RestoreAmazonFramework() error
 	EnterUSBStorageMode() error
+	StandaloneBootInstalled() bool
+	SetStandaloneBoot(enable bool) error
 }
 
 type System struct {

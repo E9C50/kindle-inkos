@@ -178,6 +178,7 @@ func (n *KindleNetwork) Status() WiFiStatus {
 	st := WiFiStatus{}
 	ifaces, err := net.Interfaces()
 	if err == nil {
+		bestScore := -1
 		for _, iface := range ifaces {
 			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 				continue
@@ -185,14 +186,26 @@ func (n *KindleNetwork) Status() WiFiStatus {
 			addrs, _ := iface.Addrs()
 			for _, a := range addrs {
 				ipNet, ok := a.(*net.IPNet)
-				if ok && ipNet.IP.To4() != nil {
-					st.Connected = true
-					st.IP = ipNet.IP.String()
-					break
+				if !ok {
+					continue
 				}
-			}
-			if st.Connected {
-				break
+				ip4 := ipNet.IP.To4()
+				if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+					continue
+				}
+				// Strongly prefer wlan0 / Wi-Fi over Kindle's usb0 (192.168.15.244)
+				name := strings.ToLower(iface.Name)
+				score := 10
+				if strings.HasPrefix(name, "wlan") || strings.HasPrefix(name, "wl") {
+					score = 100
+				} else if strings.HasPrefix(name, "usb") {
+					score = 1
+				}
+				if score > bestScore {
+					bestScore = score
+					st.Connected = true
+					st.IP = ip4.String()
+				}
 			}
 		}
 	}
@@ -271,6 +284,26 @@ func (l *KindleLauncher) EnterUSBStorageMode() error {
 	_ = exec.Command("sync").Run()
 	_ = exec.Command("start", "volumd").Run()
 	_ = exec.Command("lipc-set-prop", "com.lab126.volumd", "usbExport", "1").Run()
+	return nil
+}
+
+func (l *KindleLauncher) StandaloneBootInstalled() bool {
+	_, err := os.Stat("/etc/upstart/kindle-inkos-standalone.conf")
+	return err == nil
+}
+
+func (l *KindleLauncher) SetStandaloneBoot(enable bool) error {
+	script := "/mnt/us/inkos/install_standalone_boot.sh"
+	if !enable {
+		script = "/mnt/us/inkos/uninstall_standalone_boot.sh"
+	}
+	if _, err := os.Stat(script); err != nil {
+		return fmt.Errorf("未找到引导脚本: %s", script)
+	}
+	out, err := exec.Command("/bin/sh", script).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("执行失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
 	return nil
 }
 

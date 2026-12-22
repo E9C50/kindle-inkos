@@ -281,12 +281,8 @@ func (a *App) RenderNow(requested hal.RefreshMode) {
 	portalRunning := a.simMode || a.portal.IsRunning()
 	portalURL := a.portalURLHint
 	wifi := a.sys.Network.Status()
-	if portalURL == "" {
-		ip := wifi.IP
-		if ip == "" {
-			ip = "127.0.0.1"
-		}
-		portalURL = fmt.Sprintf("http://%s:%d", ip, a.portal.Port())
+	if portalURL == "" && wifi.Connected && wifi.IP != "" {
+		portalURL = fmt.Sprintf("http://%s:%d", wifi.IP, a.portal.Port())
 	}
 
 	coverIdx := a.covers.SelectIndex(a.cfg.Cover.RotateMode, a.coverManualIdx, now)
@@ -327,6 +323,7 @@ func (a *App) RenderNow(requested hal.RefreshMode) {
 		ControlCenterOpen: a.controlCenterOpen,
 		DarkMode:          a.darkMode,
 		AirplaneMode:      a.sys.Network.AirplaneMode(),
+		StandaloneBoot:    a.sys.Launcher.StandaloneBootInstalled(),
 
 		WeReadLoggedIn:  wrSess.LoggedIn(),
 		WeReadUserName:  wrSess.UserName,
@@ -626,8 +623,16 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 	case "nav:settings":
 		a.SetPage(ui.PageSettings)
 	case "nav:server_config":
-		if !a.simMode && !a.portal.IsRunning() {
+		if !a.simMode {
 			_ = a.portal.StartStandalone()
+			if !a.sys.Network.Status().Connected {
+				go func() {
+					_ = a.sys.Network.SetAirplaneMode(false)
+					_ = a.sys.Network.EnsureConnected(15 * time.Second)
+					_ = a.portal.StartStandalone()
+					a.RenderNow(hal.RefreshGray)
+				}()
+			}
 		}
 		a.SetPage(ui.PageServerConfig)
 
@@ -772,13 +777,34 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 	case "cfg:toggle_portal":
 		if a.simMode {
 			a.ShowToast("模拟器模式下请直接点击右侧「配置服务器/额度/日程」", 3*time.Second)
-		} else if a.portal.IsRunning() {
+		} else if a.portal.IsRunning() && a.sys.Network.Status().Connected {
 			a.portal.StopStandalone()
 			a.ShowToast("网页配网服务已关闭", 2*time.Second)
 		} else {
-			_ = a.sys.Network.EnsureConnected(12 * time.Second)
-			_ = a.portal.StartStandalone()
-			a.ShowToast("网页配网服务已启动，请手机扫码", 3*time.Second)
+			a.ShowToast("正在连接 Wi-Fi 并开启 8088 配网端口...", 3*time.Second)
+			go func() {
+				_ = a.sys.Network.SetAirplaneMode(false)
+				_ = a.sys.Network.EnsureConnected(15 * time.Second)
+				if err := a.portal.StartStandalone(); err != nil {
+					a.ShowToast("配网服务启动失败: "+err.Error(), 4*time.Second)
+					return
+				}
+				wifi := a.sys.Network.Status()
+				if wifi.IP != "" {
+					a.ShowToast(fmt.Sprintf("配网就绪：http://%s:%d", wifi.IP, a.portal.Port()), 3*time.Second)
+				} else {
+					a.ShowToast("未获取到 Wi-Fi IP，请确认路由器已连接", 4*time.Second)
+				}
+			}()
+		}
+	case "act:toggle_standalone_boot":
+		currentlyOn := a.sys.Launcher.StandaloneBootInstalled()
+		if err := a.sys.Launcher.SetStandaloneBoot(!currentlyOn); err != nil {
+			a.ShowToast(err.Error(), 4*time.Second)
+		} else if !currentlyOn {
+			a.ShowToast("已安装开机直进独立系统！重启即直接进入 InkOS", 4*time.Second)
+		} else {
+			a.ShowToast("已卸载开机直进，重启后恢复原厂系统", 4*time.Second)
 		}
 	case "cover:next", "act:cover_next":
 		a.stepCover(1)
@@ -1413,12 +1439,13 @@ func (a *App) Run(ctx context.Context) error {
 				}()
 			}
 
-			// Auto switch to power-saving cover when idle (never interrupt active reading too soon: 3x timeout)
+			// Auto switch to power-saving cover when idle (never interrupt active reading or open web config portal!)
 			effectiveIdle := time.Duration(idleSec) * time.Second
 			if curPage == ui.PageReader && effectiveIdle > 0 {
 				effectiveIdle *= 3
 			}
-			if !a.simMode && effectiveIdle > 0 && curPage != ui.PageCover && idleElapsed >= effectiveIdle {
+			portalBusy := a.portal.IsRunning() || curPage == ui.PageServerConfig
+			if !a.simMode && !portalBusy && effectiveIdle > 0 && curPage != ui.PageCover && idleElapsed >= effectiveIdle {
 				a.enterCoverMode(ctx)
 				continue
 			}

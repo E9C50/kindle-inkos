@@ -189,6 +189,7 @@ func (n *SimNetwork) SetAirplaneMode(on bool) error {
 type SimLauncher struct {
 	OnLaunchKOReader func()
 	OnRestoreAmazon  func()
+	standaloneBoot   bool
 }
 
 func (l *SimLauncher) LaunchKOReader(scriptPath string) error {
@@ -209,6 +210,15 @@ func (l *SimLauncher) RestoreAmazonFramework() error {
 
 func (l *SimLauncher) EnterUSBStorageMode() error {
 	return fmt.Errorf("USB 传书就绪：真实 Kindle 插入数据线即可直接导出磁盘（无需原厂界面）")
+}
+
+func (l *SimLauncher) StandaloneBootInstalled() bool {
+	return l.standaloneBoot
+}
+
+func (l *SimLauncher) SetStandaloneBoot(enable bool) error {
+	l.standaloneBoot = enable
+	return nil
 }
 
 func NewSimSystem(width, height, defaultFL int, onPresent func([]byte, RefreshMode)) (*System, *SimDisplay, *SimInput, *SimLauncher) {

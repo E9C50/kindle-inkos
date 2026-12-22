@@ -50,6 +50,7 @@ type RenderState struct {
 	ControlCenterOpen bool
 	DarkMode          bool
 	AirplaneMode      bool
+	StandaloneBoot    bool
 
 	// Native WeRead Bookshelf state
 	WeReadLoggedIn  bool
@@ -814,7 +815,11 @@ func drawSettingsPage(c *Canvas, st RenderState) {
 	c.DrawText(pad+24, y+54, fmt.Sprintf("当前模式: %s  ·  原生微信读书与下拉控制中心已内建（零第三方依赖）", hubModeLabelCN(st.Config.Hub.Mode)), FontRegular, 20, InkDark)
 
 	drawActionBtn(c, pad+24, y+92, w-48, 62, "配置服务器与数据源（直连 SSH / 聚合服务器 / 手机扫码配网）", true, "nav:server_config")
-	drawActionBtn(c, pad+24, y+168, 306, 62, "打开下拉控制中心", false, "cc:open")
+	bootLabel := "开启开机直进系统"
+	if st.StandaloneBoot {
+		bootLabel = "开机直进: 已启用"
+	}
+	drawActionBtn(c, pad+24, y+168, 306, 62, bootLabel, st.StandaloneBoot, "act:toggle_standalone_boot")
 	drawActionBtn(c, pad+344, y+168, 310, 62, "USB 传书存储模式", false, "cc:usb_mode")
 	drawActionBtn(c, pad+668, y+168, 316, 62, "临时返回原厂系统", false, "act:restore_amazon")
 	y += 268
@@ -941,17 +946,21 @@ func drawServerConfigPage(c *Canvas, st RenderState) {
 	c.DrawPill(pad+w-128, y+16, portalState, 19, portalBg, portalFg, !st.PortalRunning)
 
 	portalURL := st.PortalURL
-	if portalURL == "" {
-		ip := st.WiFi.IP
-		if ip == "" {
-			ip = "127.0.0.1"
-		}
-		portalURL = fmt.Sprintf("http://%s:%d", ip, st.Config.Portal.Port)
+	if portalURL == "" && st.WiFi.Connected && st.WiFi.IP != "" {
+		portalURL = fmt.Sprintf("http://%s:%d", st.WiFi.IP, st.Config.Portal.Port)
 	}
 
-	// Render real crisp QR code on left!
+	// Render real crisp QR code on left (never render a useless 127.0.0.1 QR when Wi-Fi is offline)
 	qrX, qrY, qrSize := pad+34, y+78, 304
-	c.DrawQRCode(qrX, qrY, qrSize, portalURL)
+	if portalURL != "" {
+		c.DrawQRCode(qrX, qrY, qrSize, portalURL)
+	} else {
+		c.FillRoundedRect(qrX, qrY, qrSize, qrSize, 12, InkWhite)
+		c.StrokeRoundedRect(qrX, qrY, qrSize, qrSize, 12, 2, InkBlack)
+		c.DrawTextCentered(qrX+qrSize/2, qrY+108, "Wi-Fi 未连接", FontBold, 26, InkBlack)
+		c.DrawTextCentered(qrX+qrSize/2, qrY+152, "请先下拉开启 Wi-Fi", FontRegular, 20, InkMid)
+		c.DrawTextCentered(qrX+qrSize/2, qrY+188, "获取局域网 IP 后自动生成", FontRegular, 18, InkMid)
+	}
 
 	// Instructions & toggle buttons on right
 	rx := qrX + qrSize + 32
@@ -959,21 +968,27 @@ func drawServerConfigPage(c *Canvas, st RenderState) {
 	c.DrawText(rx, y+82, "访问地址（同一 Wi-Fi 手机/电脑打开）：", FontBold, 22, InkBlack)
 	c.FillRoundedRect(rx, y+118, rw, 52, 10, InkWhite)
 	c.StrokeRoundedRect(rx, y+118, rw, 52, 10, 2, InkBlack)
-	c.DrawTextTrunc(rx+16, y+132, rw-32, portalURL, FontMono, 22, InkBlack)
+	urlDisplay := portalURL
+	if urlDisplay == "" {
+		urlDisplay = "等待 Wi-Fi 分配局域网 IP..."
+	}
+	c.DrawTextTrunc(rx+16, y+132, rw-32, urlDisplay, FontMono, 22, InkBlack)
 
 	c.DrawText(rx, y+188, "在网页中可直接可视化配置：", FontBold, 21, InkBlack)
 	c.DrawText(rx, y+220, "1. 统一聚合服务器地址、Token 与数据范围", FontRegular, 20, InkDark)
 	c.DrawText(rx, y+250, "2. Linux 服务器 SSH 零安装直连（含一键测试）", FontRegular, 20, InkDark)
-	c.DrawText(rx, y+280, "3. DeepSeek / Codex / Antigravity 额度凭据", FontRegular, 20, InkDark)
+	c.DrawText(rx, y+280, "3. DeepSeek / Codex / Antigravity / 微信读书凭据", FontRegular, 20, InkDark)
 	c.DrawText(rx, y+310, "4. .ics 日历订阅、代理与自定义封面图片上传", FontRegular, 20, InkDark)
 
 	toggleLabel := "关闭网页配网（省电）"
 	if !st.PortalRunning {
-		toggleLabel = "启动网页配网服务"
+		toggleLabel = "启动网页配网并放行防火墙"
+	} else if portalURL == "" {
+		toggleLabel = "重新连接 Wi-Fi 并生成二维码"
 	}
-	drawActionBtn(c, rx, y+356, rw, 58, toggleLabel, !st.PortalRunning, "cfg:toggle_portal")
+	drawActionBtn(c, rx, y+356, rw, 58, toggleLabel, !st.PortalRunning || portalURL == "", "cfg:toggle_portal")
 	c.DrawTextCentered(qrX+qrSize/2, y+394, "微信/相机扫码直连 Kindle", FontRegular, 19, InkMid)
-	c.DrawText(pad+24, y+430, "零第三方中转：网页服务直接运行在 Kindle 内存内，退出本页可随时关闭以保持数周超长续航", FontRegular, 18, InkMid)
+	c.DrawText(pad+24, y+430, "已自动放行 Kindle 防火墙端口并保持 Wi-Fi 唤醒；配置完成后退出可关闭以保持数周续航", FontRegular, 18, InkMid)
 }
 
 func hubModeLabelCN(mode string) string {

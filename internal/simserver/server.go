@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"kindle-inkos/internal/app"
@@ -36,7 +38,18 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/input", s.handleInput)
 	// Mount built-in Kindle Web Config Portal directly at /config in simulator!
-	s.app.SetPortalURLHint("http://" + s.addr + "/config")
+	// If bound to 0.0.0.0 / :port, expose PC's LAN IPv4 so scanning the QR code from a phone works!
+	portalAddr := s.addr
+	if host, port, err := net.SplitHostPort(s.addr); err == nil {
+		if host == "" || host == "0.0.0.0" || host == "::" {
+			if lanIP := detectLANIPv4(); lanIP != "" {
+				portalAddr = net.JoinHostPort(lanIP, port)
+			} else {
+				portalAddr = net.JoinHostPort("127.0.0.1", port)
+			}
+		}
+	}
+	s.app.SetPortalURLHint("http://" + portalAddr + "/config")
 	s.app.Portal().Mount(mux, "/config")
 
 	srv := &http.Server{
@@ -119,6 +132,40 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = fmt.Fprint(w, simulatorHTML)
+}
+
+func detectLANIPv4() string {
+	conn, err := net.DialTimeout("udp4", "114.114.114.114:53", 500*time.Millisecond)
+	if err == nil {
+		defer conn.Close()
+		if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok && addr.IP != nil {
+			if ip4 := addr.IP.To4(); ip4 != nil && !ip4.IsLoopback() {
+				return ip4.String()
+			}
+		}
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		name := strings.ToLower(iface.Name)
+		if strings.Contains(name, "vethernet") || strings.Contains(name, "vmware") || strings.Contains(name, "virtual") || strings.Contains(name, "wsl") {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			if ipNet, ok := a.(*net.IPNet); ok {
+				if ip4 := ipNet.IP.To4(); ip4 != nil && !ip4.IsLoopback() && !ip4.IsLinkLocalUnicast() {
+					return ip4.String()
+				}
+			}
+		}
+	}
+	return ""
 }
 
 const simulatorHTML = `<!doctype html>

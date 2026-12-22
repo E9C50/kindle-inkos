@@ -58,16 +58,20 @@ prepare_standalone_env() {
     # Keep USB transfer & Wi-Fi hardware daemons available even without Amazon UI
     start volumd 2>/dev/null || true
     start wifid 2>/dev/null || true
-    # Ensure Amazon Java framework and background indexers are stopped
+    # Proactively open LAN Web Config Portal port (8088) in Kindle's DROP-default iptables
+    iptables -D INPUT -p tcp --dport 8088 -j ACCEPT 2>/dev/null || true
+    iptables -I INPUT 1 -p tcp --dport 8088 -j ACCEPT 2>/dev/null || true
+    # Stopping lab126_gui/framework can send SIGTERM to child launchers; trap during teardown
+    trap "" TERM
     for svc in framework lab126_gui webreader otaupd todo tmd scanner indexer; do
         stop "${svc}" 2>/dev/null || true
     done
+    sleep 1
+    trap 'restore_stock; exit 0' INT TERM
     # Drop filesystem caches after stopping Java CVM to free ~250MB RAM
     sync
     echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
 }
-
-trap 'restore_stock; exit 0' INT TERM
 
 prepare_standalone_env
 
