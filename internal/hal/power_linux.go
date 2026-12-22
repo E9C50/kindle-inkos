@@ -202,6 +202,25 @@ func (p *KindlePower) SuspendUntil(d time.Duration) error {
 	return nil
 }
 
+func (p *KindlePower) Reboot() error {
+	_ = exec.Command("sync").Run()
+	if err := exec.Command("/sbin/reboot").Run(); err != nil {
+		return exec.Command("reboot").Run()
+	}
+	return nil
+}
+
+func (p *KindlePower) PowerOff() error {
+	_ = p.SetFrontlight(0)
+	_ = exec.Command("sync").Run()
+	if err := exec.Command("/sbin/poweroff").Run(); err != nil {
+		if err2 := exec.Command("poweroff").Run(); err2 != nil {
+			return exec.Command("halt", "-p").Run()
+		}
+	}
+	return nil
+}
+
 type KindleNetwork struct {
 	airplane bool
 }

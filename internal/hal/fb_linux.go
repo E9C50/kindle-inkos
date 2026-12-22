@@ -41,6 +41,7 @@ const (
 	waveformModeGL16     = 0x5
 	waveformModeGL16Fast = 0x6
 	waveformModeREAGL    = 0x8
+	waveformModeGL16Inv  = 0xB // 11: KPW3 dark-mode waveform (ZERO white flash!)
 	waveformModeAuto     = 0x101
 
 	updateModePartial = 0x0
@@ -314,9 +315,10 @@ func (d *KindleDisplay) Present(img *image.Gray, region image.Rectangle, mode Re
 
 func (d *KindleDisplay) triggerEPDCUpdate(region image.Rectangle, mode RefreshMode) error {
 	// Match KPW3 Carta (Wario refresh_k51) waveforms:
-	// - RefreshFast: Carta REAGL (0x8) + FULL -> silent no-flash crisp update with ZERO overlap!
-	// - RefreshGray: GC16_FAST (0x3) + FULL   -> crisp 16-level gray UI update clearing all old pixels!
-	// - RefreshFull: GC16 (0x2) + FULL        -> true flashing anti-ghosting full wipe!
+	// - RefreshFast:  Carta REAGL (0x8) + FULL      -> silent no-flash crisp light-mode update
+	// - RefreshGray:  GC16_FAST (0x3) + FULL        -> crisp 16-level gray UI update clearing all old pixels
+	// - RefreshFull:  GC16 (0x2) + FULL             -> true flashing anti-ghosting full wipe
+	// - RefreshNight: Carta GL16_INV (0xB) + PARTIAL -> dark-mode silent update with ZERO white flash!
 	waveform := uint32(waveformModeREAGL)
 	histBW := uint32(waveformModeREAGL)
 	histGray := uint32(waveformModeREAGL)
@@ -337,6 +339,11 @@ func (d *KindleDisplay) triggerEPDCUpdate(region image.Rectangle, mode RefreshMo
 		histBW = waveformModeDU
 		histGray = waveformModeGC16
 		updateMode = updateModeFull
+	case RefreshNight:
+		waveform = waveformModeGL16Inv
+		histBW = waveformModeDU
+		histGray = waveformModeGL16Inv
+		updateMode = updateModePartial
 	}
 
 	d.markerSeq++

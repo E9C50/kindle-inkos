@@ -140,6 +140,15 @@ func (p *SimPower) SuspendUntil(d time.Duration) error {
 	return nil
 }
 
+func (p *SimPower) Reboot() error {
+	return fmt.Errorf("模拟器模式：真实 Kindle 上将安全重启设备")
+}
+
+func (p *SimPower) PowerOff() error {
+	_ = p.SetFrontlight(0)
+	return nil
+}
+
 type SimNetwork struct {
 	mu       sync.Mutex
 	airplane bool

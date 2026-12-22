@@ -33,10 +33,11 @@ type DeviceConfig struct {
 	Width              int      `json:"width"`
 	Height             int      `json:"height"`
 	Timezone           string   `json:"timezone"`
-	FullRefreshEvery   int      `json:"full_refresh_every"`
-	RefreshIntervalMin int      `json:"refresh_interval_min"`
-	IdleToCoverSec     int      `json:"idle_to_cover_sec"`
-	DeepSleepEnabled   bool     `json:"deep_sleep_enabled"`
+	FullRefreshEvery     int      `json:"full_refresh_every"`
+	RefreshIntervalMin   int      `json:"refresh_interval_min"`
+	IdleToCoverSec       int      `json:"idle_to_cover_sec"`
+	CoverBacklightOffSec int      `json:"cover_backlight_off_sec"` // 5/15/30 seconds, or -1 = never turn off
+	DeepSleepEnabled     bool     `json:"deep_sleep_enabled"`
 	WiFiPowerSave      bool     `json:"wifi_power_save"`
 	FrontlightDefault  int      `json:"frontlight_default"`
 	KOReaderScript     string   `json:"koreader_script"`
@@ -145,10 +146,11 @@ func Default() *Config {
 			Width:              1072,
 			Height:             1448,
 			Timezone:           "Asia/Shanghai",
-			FullRefreshEvery:   8,
-			RefreshIntervalMin: 15,
-			IdleToCoverSec:     180,
-			DeepSleepEnabled:   true,
+			FullRefreshEvery:     8,
+			RefreshIntervalMin:   15,
+			IdleToCoverSec:       180,
+			CoverBacklightOffSec: 5,
+			DeepSleepEnabled:     false,
 			WiFiPowerSave:      true,
 			FrontlightDefault:  0,
 			KOReaderScript:     "/mnt/us/koreader/koreader.sh",
@@ -289,6 +291,9 @@ func (c *Config) normalize(baseDir string) {
 	}
 	if c.Device.RefreshIntervalMin <= 0 {
 		c.Device.RefreshIntervalMin = 15
+	}
+	if c.Device.CoverBacklightOffSec == 0 {
+		c.Device.CoverBacklightOffSec = 5
 	}
 	if c.Network.TimeoutSec <= 0 {
 		c.Network.TimeoutSec = 12

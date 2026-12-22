@@ -321,8 +321,19 @@ func (c *Canvas) DrawText(x, y int, text string, style FontStyle, sizePx int, sh
 		effStyle = FontBold
 	}
 	primaryFace := c.Fonts.Face(effStyle, sizePx)
-	ascent := primaryFace.Metrics().Ascent.Round()
-	dot := fixed.P(x, y+ascent)
+	ascent := primaryFace.Metrics().Ascent
+	c.drawTextAtBaseline(x, fixed.I(y)+ascent, text, style, sizePx, shade)
+}
+
+func (c *Canvas) drawTextAtBaseline(x int, baseY fixed.Int26_6, text string, style FontStyle, sizePx int, shade uint8) {
+	if text == "" {
+		return
+	}
+	effStyle := style
+	if c.TextBoldBoost >= 2 && style == FontRegular {
+		effStyle = FontBold
+	}
+	dot := fixed.Point26_6{X: fixed.I(x), Y: baseY}
 	src := image.NewUniform(color.Gray{Y: shade})
 
 	for _, run := range c.Fonts.SplitRuns(effStyle, text) {
@@ -335,12 +346,12 @@ func (c *Canvas) DrawText(x, y int, text string, style FontStyle, sizePx int, sh
 		}
 		d.DrawString(run.text)
 
-		// Subpixel ink-boost pass (0.55px horizontal micro-offset) deepens anti-aliased thin strokes
+		// Subpixel ink-boost pass (~0.56px horizontal micro-offset) deepens anti-aliased thin strokes
 		// cleanly on reflective E-Ink without changing line metrics or causing jaggedness.
 		if c.TextBoldBoost >= 1 && sizePx >= 18 {
-			shiftX := fixed.Int26_6(36) // ~0.56 px
+			shiftX := fixed.Int26_6(36)
 			if c.TextBoldBoost >= 2 {
-				shiftX = fixed.Int26_6(56) // ~0.88 px
+				shiftX = fixed.Int26_6(56)
 			}
 			d2 := &font.Drawer{
 				Dst:  c.Img,
@@ -352,6 +363,66 @@ func (c *Canvas) DrawText(x, y int, text string, style FontStyle, sizePx int, sh
 		}
 		dot = d.Dot
 	}
+}
+
+// opticalCenterBaseline computes the exact glyph baseline Y that visually centers ink inside [boxY, boxY+boxH],
+// compensating for font-specific Ascent/Descent inflation (such as Microsoft YaHei).
+func (c *Canvas) opticalCenterBaseline(style FontStyle, sizePx int, text string, boxY, boxH int) fixed.Int26_6 {
+	effStyle := style
+	if c.TextBoldBoost >= 2 && style == FontRegular {
+		effStyle = FontBold
+	}
+	face := c.Fonts.Face(effStyle, sizePx)
+	sample := "国H"
+	allASCII := text != ""
+	for _, r := range text {
+		if r > 127 {
+			allASCII = false
+			break
+		}
+	}
+	if allASCII {
+		sample = text
+	}
+	b, _ := font.BoundString(face, sample)
+	boxMid := fixed.I(boxY) + fixed.I(boxH)/2
+	inkMid := (b.Min.Y + b.Max.Y) / 2
+	return boxMid - inkMid
+}
+
+// DrawTextVCentered draws left-aligned text optically vertically centered inside [boxY, boxY+boxH].
+func (c *Canvas) DrawTextVCentered(x, boxY, boxH int, text string, style FontStyle, sizePx int, shade uint8) {
+	if text == "" {
+		return
+	}
+	baseY := c.opticalCenterBaseline(style, sizePx, text, boxY, boxH)
+	c.drawTextAtBaseline(x, baseY, text, style, sizePx, shade)
+}
+
+// DrawTextRightVCentered draws right-aligned text optically vertically centered inside [boxY, boxY+boxH].
+func (c *Canvas) DrawTextRightVCentered(rightX, boxY, boxH int, text string, style FontStyle, sizePx int, shade uint8) {
+	if text == "" {
+		return
+	}
+	w := c.Fonts.MeasureString(style, sizePx, text)
+	baseY := c.opticalCenterBaseline(style, sizePx, text, boxY, boxH)
+	c.drawTextAtBaseline(rightX-w, baseY, text, style, sizePx, shade)
+}
+
+// DrawTextBoxCentered draws text optically centered BOTH horizontally and vertically inside (boxX, boxY, boxW, boxH).
+func (c *Canvas) DrawTextBoxCentered(boxX, boxY, boxW, boxH int, text string, style FontStyle, sizePx int, shade uint8) {
+	if text == "" {
+		return
+	}
+	w := c.Fonts.MeasureString(style, sizePx, text)
+	baseY := c.opticalCenterBaseline(style, sizePx, text, boxY, boxH)
+	c.drawTextAtBaseline(boxX+(boxW-w)/2, baseY, text, style, sizePx, shade)
+}
+
+// DrawTextTruncVCentered draws truncated text optically vertically centered inside [boxY, boxY+boxH].
+func (c *Canvas) DrawTextTruncVCentered(x, boxY, boxH, maxW int, text string, style FontStyle, sizePx int, shade uint8) {
+	t := c.Fonts.Truncate(style, sizePx, text, maxW)
+	c.DrawTextVCentered(x, boxY, boxH, t, style, sizePx, shade)
 }
 
 func (c *Canvas) DrawTextRight(rightX, y int, text string, style FontStyle, sizePx int, shade uint8) {
@@ -369,17 +440,17 @@ func (c *Canvas) DrawTextTrunc(x, y, maxW int, text string, style FontStyle, siz
 	c.DrawText(x, y, t, style, sizePx, shade)
 }
 
-// DrawPill draws a crisp rounded tag pill and returns its width.
+// DrawPill draws a crisp rounded tag pill with optical vertical+horizontal centering and returns its width.
 func (c *Canvas) DrawPill(x, y int, text string, sizePx int, bg, fg uint8, border bool) int {
 	tw := c.Fonts.MeasureString(FontBold, sizePx, text)
-	padX := 14
-	h := sizePx + 14
+	padX := 16
+	h := sizePx + 16
 	w := tw + padX*2
 	c.FillRoundedRect(x, y, w, h, h/2, bg)
 	if border {
 		c.StrokeRoundedRect(x, y, w, h, h/2, 2, InkBlack)
 	}
-	c.DrawText(x+padX, y+6, text, FontBold, sizePx, fg)
+	c.DrawTextBoxCentered(x, y, w, h, text, FontBold, sizePx, fg)
 	return w
 }
 
@@ -779,7 +850,7 @@ func (c *Canvas) DrawBookCoverThumb(x, y, w, h int, imgPath, title, author, form
 		tag = "精选样章"
 	}
 	c.FillRect(x+32, y+22, w-52, 28, InkBlack)
-	c.DrawTextCentered(x+32+(w-52)/2, y+26, tag, FontBold, 17, InkWhite)
+	c.DrawTextBoxCentered(x+32, y+22, w-52, 28, tag, FontBold, 17, InkWhite)
 
 	// Wrapped bold title inside jacket
 	tx, ty, maxW := x+34, y+70, w-56

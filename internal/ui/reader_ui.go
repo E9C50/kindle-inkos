@@ -124,7 +124,7 @@ func drawWeReadShelfPage(c *Canvas, st RenderState) {
 	prevPrimary := curPage > 0
 	nextPrimary := curPage+1 < totalPages
 	drawSmallNavBtn(c, pad+14, footY+11, 150, 44, "< 上一页", prevPrimary, "shelf:prev")
-	c.DrawTextCentered(c.Width()/2, footY+21, fmt.Sprintf("第 %d / %d 页  ·  共 %d 本书（官方直连 + 本地 EPUB/TXT）", curPage+1, totalPages, totalBooks), FontRegular, 20, InkDark)
+	c.DrawTextBoxCentered(pad+170, footY, w-340, 66, fmt.Sprintf("第 %d / %d 页  ·  共 %d 本书（官方直连 + 本地 EPUB/TXT）", curPage+1, totalPages, totalBooks), FontRegular, 20, InkDark)
 	drawSmallNavBtn(c, pad+w-164, footY+11, 150, 44, "下一页 >", nextPrimary, "shelf:next")
 
 	// 5. Optional Official WeRead QR Login Modal Overlay
@@ -165,8 +165,8 @@ func drawWeReadQRModal(c *Canvas, st RenderState) {
 	if hint == "" {
 		hint = "请打开手机微信「扫一扫」扫描上方二维码"
 	}
-	c.FillRoundedRect(mx+48, my+574, mw-96, 62, 12, InkTint)
-	c.DrawTextCentered(w/2, my+593, c.Fonts.Truncate(FontBold, 22, hint, mw-124), FontBold, 22, InkBlack)
+		c.FillRoundedRect(mx+48, my+574, mw-96, 62, 12, InkTint)
+		c.DrawTextBoxCentered(mx+48, my+574, mw-96, 62, c.Fonts.Truncate(FontBold, 22, hint, mw-124), FontBold, 22, InkBlack)
 
 	c.DrawTextCentered(w/2, my+658, "扫码确认后自动获取书架、章节与云端阅读进度", FontRegular, 20, InkDark)
 	c.DrawTextCentered(w/2, my+690, "也可在「设置 → 配网中心」手动粘贴 Skill API Key / Cookie", FontRegular, 19, InkMid)
@@ -455,12 +455,12 @@ func drawReaderAaSheet(c *Canvas, st RenderState) {
 func drawSmallNavBtn(c *Canvas, x, y, w, h int, label string, enabled bool, hitID string) {
 	if enabled {
 		c.FillRoundedRect(x, y, w, h, 10, InkBlack)
-		c.DrawTextCentered(x+w/2, y+(h-22)/2, label, FontBold, 21, InkWhite)
+		c.DrawTextBoxCentered(x, y, w, h, label, FontBold, 21, InkWhite)
 		c.AddHit(hitID, x, y, w, h)
 	} else {
 		c.FillRoundedRect(x, y, w, h, 10, InkTint)
 		c.StrokeRoundedRect(x, y, w, h, 10, 1, InkRule)
-		c.DrawTextCentered(x+w/2, y+(h-22)/2, label, FontRegular, 21, InkMuted)
+		c.DrawTextBoxCentered(x, y, w, h, label, FontRegular, 21, InkMuted)
 	}
 }
 

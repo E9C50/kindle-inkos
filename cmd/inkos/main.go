@@ -177,5 +177,17 @@ func exportAllPages(cfgPath string, cfg *config.Config, dir string, offline bool
 		return err
 	}
 	application.SetDarkMode(false)
+
+	// Export expanded calendar + pure shutdown artwork cover for visual inspection
+	application.SetPage(ui.PageCalendar)
+	application.SetCalCompact(false)
+	if err := savePNG("02_calendar_expanded.png"); err != nil {
+		return err
+	}
+	application.SetCalCompact(true)
+	application.ShowShutdownCoverPreview()
+	if err := savePNG("15_shutdown_cover.png"); err != nil {
+		return err
+	}
 	return nil
 }

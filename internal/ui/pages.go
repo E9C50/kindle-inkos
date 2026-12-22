@@ -27,24 +27,28 @@ const (
 )
 
 type RenderState struct {
-	Page            Page
-	Now             time.Time
-	CalMonth        time.Time
-	Snapshot        providers.Snapshot
-	Battery         hal.BatteryStatus
-	WiFi            hal.WiFiStatus
-	Frontlight      int
-	RefreshCount    int
-	FullRefreshCnt  int
-	CoverIndex      int
-	CoverName       string
-	StatusToast     string
-	RefreshInterval int
-	OverlayMode     string
-	PortalURL       string
-	PortalRunning   bool
-	Config          *config.Config
-	Covers          *CoverManager
+	Page             Page
+	Now              time.Time
+	CalMonth         time.Time
+	CalCompact       bool
+	CalWeekAnchor    time.Time
+	Snapshot         providers.Snapshot
+	Battery          hal.BatteryStatus
+	WiFi             hal.WiFiStatus
+	Frontlight       int
+	RefreshCount     int
+	FullRefreshCnt   int
+	CoverIndex       int
+	CoverName        string
+	CoverBacklightS  int
+	StatusToast      string
+	RefreshInterval  int
+	OverlayMode      string
+	PortalURL        string
+	PortalRunning    bool
+	Config           *config.Config
+	Covers           *CoverManager
+	ShutdownCoverArt bool
 
 	// Global OS controls (Control Center + Night Mode + Airplane Mode)
 	ControlCenterOpen bool
@@ -79,6 +83,10 @@ type RenderState struct {
 }
 
 func Render(c *Canvas, st RenderState) {
+	if st.ShutdownCoverArt {
+		st.Covers.RenderPureShutdownCover(c, st.Config.Cover, st.CoverIndex)
+		return
+	}
 	switch st.Page {
 	case PageCover:
 		st.Covers.RenderCover(c, st.Config.Cover, st.Snapshot, st.Battery, st.Now, st.CoverIndex)
@@ -119,39 +127,45 @@ func Render(c *Canvas, st RenderState) {
 
 func drawStatusBar(c *Canvas, st RenderState) {
 	w := c.Width()
-	c.FillRect(0, 0, w, 62, InkWhite)
-	c.HLine(0, 62, w, 2, InkBlack)
+	const barH = 62
+	c.FillRect(0, 0, w, barH, InkWhite)
+	c.HLine(0, barH, w, 2, InkBlack)
 
 	// Tap anywhere on the top status bar to pull down Global Control Center
-	c.AddHit("cc:open", 0, 0, w, 62)
+	c.AddHit("cc:open", 0, 0, w, barH)
 
-	// Left: OS badge + date + pull-down cue
-	c.DrawPill(28, 12, "INK·OS", 18, InkBlack, InkWhite, false)
-	c.DrawText(142, 18, formatCNDate(st.Now)+" "+weekdayCN(st.Now.Weekday()), FontBold, 24, InkBlack)
-	c.DrawText(400, 21, "控制中心 ▼", FontRegular, 18, InkMid)
+	// Left: OS badge + date (all optically vertically centered in 0..62)
+	pw := c.DrawPill(28, (barH-34)/2, "INK·OS", 18, InkBlack, InkWhite, false)
+	c.DrawTextVCentered(28+pw+14, 0, barH, formatCNDate(st.Now)+" "+weekdayCN(st.Now.Weekday()), FontBold, 23, InkBlack)
 
-	// Right: Sync time + Airplane/WiFi + Frontlight + Battery
-	syncText := "未同步"
-	if !st.Snapshot.SyncedAt.IsZero() {
-		syncText = "同步 " + st.Snapshot.SyncedAt.Format("15:04")
-	}
-	c.DrawTextRight(w-332, 20, syncText, FontMono, 20, InkMid)
+	// Exact Center: Pull-down Control Center prompt
+	c.DrawTextBoxCentered(0, 0, w, barH, "控制中心 ▼", FontBold, 20, InkMid)
 
-	if st.AirplaneMode {
-		c.DrawPill(w-322, 14, "飞行", 17, InkBlack, InkWhite, false)
-	} else {
-		c.DrawWiFiIcon(w-292, 42, st.WiFi.Connected)
-	}
-
-	flLabel := fmt.Sprintf("光:%d", st.Frontlight)
-	c.DrawTextRight(w-182, 20, flLabel, FontMono, 20, InkDark)
-
-	c.DrawBatteryIcon(w-162, 20, st.Battery.Percent, st.Battery.Charging)
+	// Right: Current Time + WiFi/Airplane + tightly spaced Battery Icon & Percentage (NO frontlight!)
 	battStr := "--%"
 	if st.Battery.Percent >= 0 {
 		battStr = fmt.Sprintf("%d%%", st.Battery.Percent)
 	}
-	c.DrawTextRight(w-28, 19, battStr, FontMono, 22, InkBlack)
+	battTextW := c.Fonts.MeasureString(FontMono, 22, battStr)
+	c.DrawTextRightVCentered(w-28, 0, barH, battStr, FontMono, 22, InkBlack)
+
+	// Crisp 10px gap between battery icon (50px incl. terminal nub) and percentage text
+	battIconX := w - 28 - battTextW - 10 - 50
+	c.DrawBatteryIcon(battIconX, (barH-22)/2, st.Battery.Percent, st.Battery.Charging)
+
+	var timeRightX int
+	if st.AirplaneMode {
+		airW := c.Fonts.MeasureString(FontBold, 17, "飞行") + 32
+		airX := battIconX - 14 - airW
+		c.DrawPill(airX, (barH-33)/2, "飞行", 17, InkBlack, InkWhite, false)
+		timeRightX = airX - 18
+	} else {
+		wifiCX := battIconX - 28
+		c.DrawWiFiIcon(wifiCX, barH/2+11, st.WiFi.Connected)
+		timeRightX = wifiCX - 34
+	}
+
+	c.DrawTextRightVCentered(timeRightX, 0, barH, st.Now.Format("15:04"), FontMono, 23, InkBlack)
 }
 
 func drawBottomDock(c *Canvas, active Page) {
@@ -181,13 +195,13 @@ func drawBottomDock(c *Canvas, active Page) {
 		isActive := active == it.page || (active == PageServerConfig && it.page == PageSettings)
 		if isActive {
 			c.FillRoundedRect(bx, by, bw, bh, 14, InkBlack)
-			c.DrawTextCentered(bx+bw/2, by+14, it.label, FontBold, 28, InkWhite)
-			c.DrawTextCentered(bx+bw/2, by+50, it.sub, FontMono, 15, InkLight)
+			c.DrawTextBoxCentered(bx, by+6, bw, 44, it.label, FontBold, 28, InkWhite)
+			c.DrawTextBoxCentered(bx, by+48, bw, 24, it.sub, FontMono, 15, InkLight)
 		} else {
 			c.FillRoundedRect(bx, by, bw, bh, 14, InkWhite)
 			c.StrokeRoundedRect(bx, by, bw, bh, 14, 2, InkRule)
-			c.DrawTextCentered(bx+bw/2, by+14, it.label, FontBold, 28, InkBlack)
-			c.DrawTextCentered(bx+bw/2, by+50, it.sub, FontMono, 15, InkMid)
+			c.DrawTextBoxCentered(bx, by+6, bw, 44, it.label, FontBold, 28, InkBlack)
+			c.DrawTextBoxCentered(bx, by+48, bw, 24, it.sub, FontMono, 15, InkMid)
 		}
 		c.AddHit(it.id, x, dockY, slotW, 108)
 	}
@@ -198,8 +212,8 @@ func drawToast(c *Canvas, msg string) {
 	bw := clampInt(tw+56, 220, c.Width()-80)
 	bx := (c.Width() - bw) / 2
 	by := c.Height() - 168
-	c.FillRoundedRect(bx, by, bw, 46, 23, InkBlack)
-	c.DrawTextCentered(c.Width()/2, by+11, c.Fonts.Truncate(FontBold, 22, msg, bw-36), FontBold, 22, InkWhite)
+	c.FillRoundedRect(bx, by, bw, 48, 24, InkBlack)
+	c.DrawTextBoxCentered(bx, by, bw, 48, c.Fonts.Truncate(FontBold, 22, msg, bw-36), FontBold, 22, InkWhite)
 }
 
 // ============================================================================
@@ -320,11 +334,11 @@ func drawDashboardPage(c *Canvas, st RenderState) {
 			if ev.AllDay {
 				timeStr = "全天 "
 			}
-			c.FillRoundedRect(pad+24, ey, 146, 32, 8, InkBlack)
-			c.DrawTextCentered(pad+24+73, ey+5, dayTag+" "+timeStr, FontMono, 19, InkWhite)
-			c.DrawTextTrunc(pad+186, ey+3, w-390, ev.Title, FontBold, 24, InkBlack)
+			c.FillRoundedRect(pad+24, ey, 146, 34, 8, InkBlack)
+			c.DrawTextBoxCentered(pad+24, ey, 146, 34, dayTag+" "+timeStr, FontMono, 19, InkWhite)
+			c.DrawTextTruncVCentered(pad+186, ey, 34, w-390, ev.Title, FontBold, 24, InkBlack)
 			if ev.Location != "" {
-				c.DrawTextRight(pad+w-26, ey+6, c.Fonts.Truncate(FontRegular, 20, ev.Location, 175), FontRegular, 20, InkMid)
+				c.DrawTextRightVCentered(pad+w-26, ey, 34, c.Fonts.Truncate(FontRegular, 20, ev.Location, 175), FontRegular, 20, InkMid)
 			}
 		}
 	}
@@ -393,9 +407,9 @@ func drawQuotaCard(c *Canvas, x, y, w, h int, q providers.QuotaItem) {
 		badge = "未配"
 		bg, fg = InkTint, InkMid
 	}
-	bw := c.Fonts.MeasureString(FontBold, 17, badge) + 20
-	c.FillRoundedRect(x+w-bw-16, y+18, bw, 28, 14, bg)
-	c.DrawTextCentered(x+w-bw/2-16, y+23, badge, FontBold, 17, fg)
+	bw := c.Fonts.MeasureString(FontBold, 17, badge) + 24
+	c.FillRoundedRect(x+w-bw-16, y+18, bw, 30, 15, bg)
+	c.DrawTextBoxCentered(x+w-bw-16, y+18, bw, 30, badge, FontBold, 17, fg)
 
 	// Big primary metric
 	c.DrawTextTrunc(x+20, y+62, w-40, q.PrimaryValue, FontBold, 54, InkBlack)
@@ -459,7 +473,7 @@ func drawServerRowCard(c *Canvas, x, y, w, h int, sv providers.ServerMetric) {
 }
 
 // ============================================================================
-// PAGE 1: FULL CALENDAR & AGENDA
+// PAGE 1: COLLAPSIBLE CALENDAR (COMPACT SINGLE-ROW WEEK / FULL MONTH) & AGENDA
 // ============================================================================
 
 func drawCalendarPage(c *Canvas, st RenderState) {
@@ -469,91 +483,146 @@ func drawCalendarPage(c *Canvas, st RenderState) {
 	if month.IsZero() {
 		month = time.Date(st.Now.Year(), st.Now.Month(), 1, 0, 0, 0, 0, st.Now.Location())
 	}
-
-	// Month Header with Prev/Next/Today buttons
-	hy := 84
-	c.DrawText(pad, hy+6, fmt.Sprintf("%04d 年 %02d 月", month.Year(), month.Month()), FontBold, 42, InkBlack)
-	c.DrawPill(pad+w-310, hy+10, "< 上月", 20, InkTint, InkBlack, true)
-	c.AddHit("cal:prev", pad+w-314, hy+4, 100, 48)
-	c.DrawPill(pad+w-202, hy+10, "今天", 20, InkBlack, InkWhite, false)
-	c.AddHit("cal:today", pad+w-206, hy+4, 86, 48)
-	c.DrawPill(pad+w-108, hy+10, "下月 >", 20, InkTint, InkBlack, true)
-	c.AddHit("cal:next", pad+w-112, hy+4, 112, 48)
-
-	// Calendar Grid Box (y: 152..690)
-	gridY := 152
-	colW := w / 7
-	headers := []string{"周一", "周二", "周三", "周四", "周五", "周六", "周日"}
-	c.FillRoundedRect(pad, gridY, w, 46, 10, InkTint)
-	for i, hLabel := range headers {
-		c.DrawTextCentered(pad+i*colW+colW/2, gridY+11, hLabel, FontBold, 22, InkDark)
+	weekAnchor := st.CalWeekAnchor
+	if weekAnchor.IsZero() {
+		weekAnchor = st.Now
 	}
 
-	firstDay := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, month.Location())
-	offset := (int(firstDay.Weekday()) + 6) % 7 // Monday = 0
-	gridStart := firstDay.AddDate(0, 0, -offset)
-	rowH := 82
+	// Header bar with Prev / Today / Next + Compact/Month Collapse Toggle
+	hy := 80
+	headTitle := fmt.Sprintf("%04d 年 %02d 月", month.Year(), month.Month())
+	prevLbl, nextLbl, toggleLbl := "< 上月", "下月 >", "简洁折叠 ▲"
+	if st.CalCompact {
+		headTitle = fmt.Sprintf("%04d 年 %02d 月", weekAnchor.Year(), weekAnchor.Month())
+		prevLbl, nextLbl, toggleLbl = "< 上周", "下周 >", "展开月历 ▼"
+	}
+	c.DrawTextVCentered(pad, hy, 48, headTitle, FontBold, 38, InkBlack)
 
-	for r := 0; r < 6; r++ {
-		ry := gridY + 52 + r*rowH
-		c.HLine(pad, ry, w, 1, InkRule)
-		for col := 0; col < 7; col++ {
-			d := gridStart.AddDate(0, 0, r*7+col)
-			cx := pad + col*colW
-			inMonth := d.Month() == month.Month()
+	// Right-aligned pill controls cleanly spaced with exact optical vertical centering
+	togW := c.DrawPill(pad+w-154, hy+6, toggleLbl, 19, InkBlack, InkWhite, false)
+	c.AddHit("cal:toggle_compact", pad+w-158, hy, togW+8, 48)
+	nextX := pad + w - 154 - 114
+	c.DrawPill(nextX, hy+6, nextLbl, 19, InkTint, InkBlack, true)
+	c.AddHit("cal:next", nextX-4, hy, 108, 48)
+	todayX := nextX - 88
+	c.DrawPill(todayX, hy+6, "今天", 19, InkTint, InkBlack, true)
+	c.AddHit("cal:today", todayX-4, hy, 82, 48)
+	prevX := todayX - 110
+	c.DrawPill(prevX, hy+6, prevLbl, 19, InkTint, InkBlack, true)
+	c.AddHit("cal:prev", prevX-4, hy, 106, 48)
+
+	var listY int
+	if st.CalCompact {
+		// ---- COMPACT MODE: SINGLE ROW OF 7 DAYS (y: 144..242), HUGE AGENDA BELOW! ----
+		stripY := 144
+		weekStart := startOfWeekMonday(weekAnchor)
+		cellW := w / 7
+		c.FillRoundedRect(pad, stripY, w, 94, 14, InkWhite)
+		c.StrokeRoundedRect(pad, stripY, w, 94, 14, 2, InkBlack)
+
+		for i := 0; i < 7; i++ {
+			d := weekStart.AddDate(0, 0, i)
+			cx := pad + i*cellW
 			isToday := sameDay(d, st.Now)
-
 			if isToday {
-				c.FillCircle(cx+colW/2, ry+34, 24, InkBlack)
-				c.DrawTextCentered(cx+colW/2, ry+19, fmt.Sprintf("%d", d.Day()), FontBold, 28, InkWhite)
+				c.FillRoundedRect(cx+8, stripY+8, cellW-16, 78, 12, InkBlack)
+				c.DrawTextBoxCentered(cx+8, stripY+10, cellW-16, 26, shortWeekdayCN(d.Weekday()), FontBold, 17, InkLight)
+				c.DrawTextBoxCentered(cx+8, stripY+36, cellW-16, 36, fmt.Sprintf("%d", d.Day()), FontBold, 28, InkWhite)
 			} else {
-				shade := InkBlack
-				if !inMonth {
-					shade = InkRule
-				} else if col >= 5 {
-					shade = InkMid
-				}
-				c.DrawTextCentered(cx+colW/2, ry+19, fmt.Sprintf("%d", d.Day()), FontBold, 28, shade)
+				c.FillRoundedRect(cx+8, stripY+8, cellW-16, 78, 12, InkTint)
+				c.DrawTextBoxCentered(cx+8, stripY+10, cellW-16, 26, shortWeekdayCN(d.Weekday()), FontRegular, 17, InkMid)
+				c.DrawTextBoxCentered(cx+8, stripY+36, cellW-16, 36, fmt.Sprintf("%d", d.Day()), FontBold, 28, InkBlack)
 			}
 			if hasEventOnDay(st.Snapshot.Events, d) {
-				c.FillCircle(cx+colW/2, ry+66, 4, InkBlack)
+				dotCol := InkBlack
+				if isToday {
+					dotCol = InkWhite
+				}
+				c.FillCircle(cx+cellW/2, stripY+78, 4, dotCol)
 			}
 		}
+		listY = 260
+	} else {
+		// ---- EXPANDED FULL MONTH CALENDAR GRID (y: 146..686) ----
+		gridY := 146
+		colW := w / 7
+		headers := []string{"周一", "周二", "周三", "周四", "周五", "周六", "周日"}
+		c.FillRoundedRect(pad, gridY, w, 46, 10, InkTint)
+		for i, hLabel := range headers {
+			c.DrawTextBoxCentered(pad+i*colW, gridY, colW, 46, hLabel, FontBold, 22, InkDark)
+		}
+
+		firstDay := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, month.Location())
+		offset := (int(firstDay.Weekday()) + 6) % 7 // Monday = 0
+		gridStart := firstDay.AddDate(0, 0, -offset)
+		rowH := 80
+
+		for r := 0; r < 6; r++ {
+			ry := gridY + 52 + r*rowH
+			c.HLine(pad, ry, w, 1, InkRule)
+			for col := 0; col < 7; col++ {
+				d := gridStart.AddDate(0, 0, r*7+col)
+				cx := pad + col*colW
+				inMonth := d.Month() == month.Month()
+				isToday := sameDay(d, st.Now)
+
+				if isToday {
+					c.FillCircle(cx+colW/2, ry+34, 24, InkBlack)
+					c.DrawTextBoxCentered(cx, ry+10, colW, 48, fmt.Sprintf("%d", d.Day()), FontBold, 27, InkWhite)
+				} else {
+					shade := InkBlack
+					if !inMonth {
+						shade = InkRule
+					} else if col >= 5 {
+						shade = InkMid
+					}
+					c.DrawTextBoxCentered(cx, ry+10, colW, 48, fmt.Sprintf("%d", d.Day()), FontBold, 27, shade)
+				}
+				if hasEventOnDay(st.Snapshot.Events, d) {
+					c.FillCircle(cx+colW/2, ry+66, 4, InkBlack)
+				}
+			}
+		}
+		c.HLine(pad, gridY+52+6*rowH, w, 2, InkBlack)
+		listY = 702
 	}
-	c.HLine(pad, gridY+52+6*rowH, w, 2, InkBlack)
 
-	// Upcoming Schedule List (y: 716..1316)
-	listY := 716
-	c.DrawText(pad, listY, fmt.Sprintf("未来 %d 天日程 (%d 项)", st.Config.Calendar.MaxDaysAhead, len(st.Snapshot.Events)), FontBold, 28, InkBlack)
+	// Upcoming Schedule List (takes vast majority of screen height in Compact Mode!)
+	c.DrawText(pad, listY, fmt.Sprintf("未来 %d 天日程（共 %d 项）", st.Config.Calendar.MaxDaysAhead, len(st.Snapshot.Events)), FontBold, 28, InkBlack)
 
-	evs := upcomingEvents(st.Snapshot.Events, st.Now, 7)
+	maxItems := 14
+	if !st.CalCompact {
+		maxItems = 7
+	}
+	evs := upcomingEvents(st.Snapshot.Events, st.Now, maxItems)
 	if len(evs) == 0 {
 		c.FillRoundedRect(pad, listY+50, w, 140, 16, InkTint)
-		c.DrawTextCentered(c.Width()/2, listY+104, "暂无即将到来的日程 · 支持在 config.json 中添加多个 .ics 订阅链接", FontRegular, 24, InkMid)
+		c.DrawTextBoxCentered(pad, listY+50, w, 140, "暂无即将到来的日程 · 可在扫码配网中心添加 .ics 日历订阅", FontRegular, 24, InkMid)
 		return
 	}
 
+	rowStep := 80
 	for i, ev := range evs {
-		ey := listY + 48 + i*78
-		if ey+70 > c.Height()-120 {
+		ey := listY + 48 + i*rowStep
+		if ey+70 > c.Height()-118 {
 			break
 		}
-		c.FillRoundedRect(pad, ey, w, 68, 12, InkWhite)
-		c.StrokeRoundedRect(pad, ey, w, 68, 12, 2, InkRule)
+		c.FillRoundedRect(pad, ey, w, 70, 12, InkWhite)
+		c.StrokeRoundedRect(pad, ey, w, 70, 12, 2, InkRule)
 
 		dateLabel := ev.Start.Format("01/02 ") + shortWeekdayCN(ev.Start.Weekday())
 		timeLabel := ev.Start.Format("15:04")
 		if ev.AllDay {
 			timeLabel = "全天"
 		}
-		c.FillRoundedRect(pad+14, ey+12, 198, 44, 10, InkBlack)
-		c.DrawTextCentered(pad+113, ey+22, dateLabel+" "+timeLabel, FontMono, 20, InkWhite)
-		c.DrawTextTrunc(pad+230, ey+12, w-260, ev.Title, FontBold, 24, InkBlack)
+		c.FillRoundedRect(pad+14, ey+13, 206, 44, 10, InkBlack)
+		c.DrawTextBoxCentered(pad+14, ey+13, 206, 44, dateLabel+" "+timeLabel, FontMono, 19, InkWhite)
+		c.DrawTextTruncVCentered(pad+236, ey+6, 34, w-264, ev.Title, FontBold, 24, InkBlack)
 		meta := ev.Location
 		if meta == "" {
 			meta = "日历事件"
 		}
-		c.DrawTextTrunc(pad+230, ey+42, w-260, meta, FontRegular, 18, InkMid)
+		c.DrawTextTruncVCentered(pad+236, ey+40, 24, w-264, meta, FontRegular, 18, InkMid)
 	}
 }
 
@@ -771,71 +840,79 @@ func hasDualWindowQuotas(q providers.QuotaItem) bool {
 func drawSettingsPage(c *Canvas, st RenderState) {
 	pad := 32
 	w := c.Width() - pad*2
-	y := 86
+	y := 78
 
 	c.DrawText(pad, y, "KindleInkOS 系统与电源控制", FontBold, 34, InkBlack)
-	y += 58
+	y += 52
 
-	// Card 1: Frontlight & Display Refresh
-	c.FillRoundedRect(pad, y, w, 240, 16, InkWhite)
-	c.StrokeRoundedRect(pad, y, w, 240, 16, 2, InkBlack)
-	c.DrawText(pad+24, y+20, fmt.Sprintf("前光亮度 (%d / 24)", st.Frontlight), FontBold, 26, InkBlack)
-	c.DrawProgressBar(pad+24, y+64, w-48, 22, float64(st.Frontlight)/24.0*100.0)
+	// Card 1: Frontlight & Display Refresh (h: 214)
+	c.FillRoundedRect(pad, y, w, 214, 16, InkWhite)
+	c.StrokeRoundedRect(pad, y, w, 214, 16, 2, InkBlack)
+	c.DrawText(pad+24, y+16, fmt.Sprintf("前光亮度 (%d / 24)", st.Frontlight), FontBold, 25, InkBlack)
+	c.DrawProgressBar(pad+24, y+56, w-48, 20, float64(st.Frontlight)/24.0*100.0)
 
-	btnY := y + 106
-	drawActionBtn(c, pad+24, btnY, 220, 56, "关闭前光 (0)", false, "act:fl_off")
-	drawActionBtn(c, pad+262, btnY, 220, 56, "亮度 - 3", false, "act:fl_down")
-	drawActionBtn(c, pad+500, btnY, 220, 56, "亮度 + 3", false, "act:fl_up")
-	drawActionBtn(c, pad+738, btnY, 246, 56, "全屏清残影", true, "act:full_refresh")
+	btnY := y + 94
+	drawActionBtn(c, pad+24, btnY, 220, 54, "关闭前光 (0)", false, "act:fl_off")
+	drawActionBtn(c, pad+262, btnY, 220, 54, "亮度 - 3", false, "act:fl_down")
+	drawActionBtn(c, pad+500, btnY, 220, 54, "亮度 + 3", false, "act:fl_up")
+	drawActionBtn(c, pad+738, btnY, 246, 54, "全屏清残影", true, "act:full_refresh")
 
-	c.DrawText(pad+24, y+184, fmt.Sprintf("累计刷屏: %d 次（全刷 %d 次） · 每 %d 次局刷自动全刷去残影",
-		st.RefreshCount, st.FullRefreshCnt, st.Config.Device.FullRefreshEvery), FontRegular, 21, InkMid)
-	y += 262
+	c.DrawText(pad+24, y+166, fmt.Sprintf("累计刷屏: %d 次（全刷 %d 次） · 夜间自动使用 GL16_INV 无白闪波形",
+		st.RefreshCount, st.FullRefreshCnt), FontRegular, 20, InkMid)
+	y += 230
 
-	// Card 2: Power-saving Cover & WiFi Refresh Interval
-	c.FillRoundedRect(pad, y, w, 236, 16, InkWhite)
-	c.StrokeRoundedRect(pad, y, w, 236, 16, 2, InkBlack)
-	c.DrawText(pad+24, y+20, "自定义省电封面与休眠", FontBold, 26, InkBlack)
-	c.DrawText(pad+24, y+60, fmt.Sprintf("当前封面: %s    ·    角标样式: %s    ·    Wi-Fi 周期: %d 分钟",
-		st.CoverName, overlayLabelCN(st.OverlayMode), st.RefreshInterval), FontRegular, 22, InkDark)
+	// Card 2: Power-saving Cover, Backlight Auto-Off Delay & Sync Interval (h: 224)
+	c.FillRoundedRect(pad, y, w, 224, 16, InkWhite)
+	c.StrokeRoundedRect(pad, y, w, 224, 16, 2, InkBlack)
+	c.DrawText(pad+24, y+16, "自定义省电封面与背光定时熄灭", FontBold, 25, InkBlack)
+	blLabel := fmt.Sprintf("%d秒后熄灯", st.CoverBacklightS)
+	blBtn := fmt.Sprintf("封面熄灯: %d秒", st.CoverBacklightS)
+	if st.CoverBacklightS < 0 {
+		blLabel = "背光常亮"
+		blBtn = "封面熄灯: 常亮"
+	}
+	c.DrawText(pad+24, y+54, fmt.Sprintf("封面: %s  ·  %s  ·  角标: %s  ·  同步: %d分",
+		st.CoverName, blLabel, overlayLabelCN(st.OverlayMode), st.RefreshInterval), FontRegular, 20, InkDark)
 
-	btnY = y + 106
-	drawActionBtn(c, pad+24, btnY, 228, 56, "下一张封面", false, "act:cover_next")
-	drawActionBtn(c, pad+270, btnY, 228, 56, "切换角标样式", false, "act:cover_overlay")
-	drawActionBtn(c, pad+516, btnY, 228, 56, "周期 15/30/60m", false, "act:interval_cycle")
-	drawActionBtn(c, pad+762, btnY, 222, 56, "立即进入封面", true, "nav:cover")
+	btnY = y + 96
+	drawActionBtn(c, pad+24, btnY, 228, 54, "下一张封面", false, "act:cover_next")
+	drawActionBtn(c, pad+270, btnY, 228, 54, blBtn, false, "act:cover_bl_cycle")
+	drawActionBtn(c, pad+516, btnY, 228, 54, "切换角标样式", false, "act:cover_overlay")
+	drawActionBtn(c, pad+762, btnY, 222, 54, "立即进入封面", true, "nav:cover")
 
-	c.DrawText(pad+24, y+182, "将任意 .png / .jpg 图片放入 covers/ 目录即可自动 16 阶抖动显示", FontRegular, 20, InkMid)
-	y += 258
+	c.DrawText(pad+24, y+170, "封面支持左右滑动切图、点击中央唤醒；将 .png/.jpg 放入 covers/ 即可 16 阶抖动轮播", FontRegular, 19, InkMid)
+	y += 240
 
-	// Card 3: Server & Data Source Configuration + Standalone OS / USB / Recovery
-	c.FillRoundedRect(pad, y, w, 250, 16, InkTint)
-	c.StrokeRoundedRect(pad, y, w, 250, 16, 2, InkBlack)
-	c.DrawText(pad+24, y+18, "服务器数据源配置 · 独立系统与 USB 传输", FontBold, 26, InkBlack)
-	c.DrawText(pad+24, y+54, fmt.Sprintf("当前模式: %s  ·  原生微信读书与下拉控制中心已内建（零第三方依赖）", hubModeLabelCN(st.Config.Hub.Mode)), FontRegular, 20, InkDark)
+	// Card 3: Server Config, Standalone Boot, USB & Power Off / Reboot (h: 306)
+	c.FillRoundedRect(pad, y, w, 306, 16, InkTint)
+	c.StrokeRoundedRect(pad, y, w, 306, 16, 2, InkBlack)
+	c.DrawText(pad+24, y+16, "服务器数据源 · 独立开机 · 电源管理", FontBold, 25, InkBlack)
+	c.DrawText(pad+24, y+50, fmt.Sprintf("数据模式: %s  ·  关机后默认展示纯净无字封面图片（0 耗电）", hubModeLabelCN(st.Config.Hub.Mode)), FontRegular, 19, InkDark)
 
-	drawActionBtn(c, pad+24, y+92, w-48, 62, "配置服务器与数据源（直连 SSH / 聚合服务器 / 手机扫码配网）", true, "nav:server_config")
+	drawActionBtn(c, pad+24, y+86, w-48, 58, "配置服务器与数据源（SSH / Codex / Antigravity 自动获取 / 扫码配网）", true, "nav:server_config")
 	bootLabel := "开启开机直进系统"
 	if st.StandaloneBoot {
 		bootLabel = "开机直进: 已启用"
 	}
-	drawActionBtn(c, pad+24, y+168, 306, 62, bootLabel, st.StandaloneBoot, "act:toggle_standalone_boot")
-	drawActionBtn(c, pad+344, y+168, 310, 62, "USB 传书存储模式", false, "cc:usb_mode")
-	drawActionBtn(c, pad+668, y+168, 316, 62, "临时返回原厂系统", false, "act:restore_amazon")
-	y += 268
+	drawActionBtn(c, pad+24, y+158, 306, 56, bootLabel, st.StandaloneBoot, "act:toggle_standalone_boot")
+	drawActionBtn(c, pad+344, y+158, 310, 56, "USB 传书存储模式", false, "cc:usb_mode")
+	drawActionBtn(c, pad+668, y+158, 316, 56, "临时返回原厂系统", false, "act:restore_amazon")
 
-	// Card 4: Hardware & Runtime Telemetry
+	drawActionBtn(c, pad+24, y+228, 472, 56, "重启 Kindle 设备", false, "act:reboot")
+	drawActionBtn(c, pad+512, y+228, 472, 56, "安全关机（显示纯净封面图）", true, "act:poweroff")
+	y += 322
+
+	// Card 4: Hardware & Runtime Telemetry (h: 162)
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
-	c.FillRoundedRect(pad, y, w, 178, 16, InkWhite)
-	c.StrokeRoundedRect(pad, y, w, 178, 16, 2, InkRule)
-	c.DrawText(pad+24, y+16, "底层固件运行状态", FontBold, 23, InkBlack)
-	c.DrawText(pad+24, y+52, fmt.Sprintf("目标设备: %s (1072×1448 · 300 PPI · EPDC Direct)", st.Config.Device.Name), FontMono, 19, InkDark)
-	c.DrawText(pad+24, y+86, fmt.Sprintf("固件内存: Alloc %.1f MB / Sys %.1f MB  ·  Goroutines: %d",
-		float64(mem.Alloc)/1024/1024, float64(mem.Sys)/1024/1024, runtime.NumGoroutine()), FontMono, 19, InkDark)
-	c.DrawText(pad+24, y+120, fmt.Sprintf("Wi-Fi: %s (%s)  ·  同步时间: %s",
-		wifiText(st.WiFi), st.WiFi.IP, formatTimeOrDash(st.Snapshot.SyncedAt)), FontMono, 19, InkDark)
-	c.DrawText(pad+24, y+148, "开源自研用户态固件 · 保留 3.0.35 内核驱动 · 停用亚马逊 Java 框架", FontRegular, 18, InkMid)
+	c.FillRoundedRect(pad, y, w, 162, 16, InkWhite)
+	c.StrokeRoundedRect(pad, y, w, 162, 16, 2, InkRule)
+	c.DrawText(pad+24, y+14, "底层固件运行状态", FontBold, 22, InkBlack)
+	c.DrawText(pad+24, y+48, fmt.Sprintf("目标设备: %s (1072×1448 · 300 PPI · EPDC Direct)", st.Config.Device.Name), FontMono, 18, InkDark)
+	c.DrawText(pad+24, y+80, fmt.Sprintf("固件内存: Alloc %.1f MB / Sys %.1f MB  ·  Goroutines: %d",
+		float64(mem.Alloc)/1024/1024, float64(mem.Sys)/1024/1024, runtime.NumGoroutine()), FontMono, 18, InkDark)
+	c.DrawText(pad+24, y+112, fmt.Sprintf("Wi-Fi: %s (%s)  ·  上次数据同步: %s",
+		wifiText(st.WiFi), st.WiFi.IP, formatTimeOrDash(st.Snapshot.SyncedAt)), FontMono, 18, InkDark)
 }
 
 // ============================================================================
@@ -1007,11 +1084,11 @@ func hubModeLabelCN(mode string) string {
 func drawActionBtn(c *Canvas, x, y, w, h int, label string, primary bool, hitID string) {
 	if primary {
 		c.FillRoundedRect(x, y, w, h, 12, InkBlack)
-		c.DrawTextCentered(x+w/2, y+(h-24)/2-2, label, FontBold, 24, InkWhite)
+		c.DrawTextBoxCentered(x, y, w, h, label, FontBold, 23, InkWhite)
 	} else {
 		c.FillRoundedRect(x, y, w, h, 12, InkWhite)
 		c.StrokeRoundedRect(x, y, w, h, 12, 2, InkBlack)
-		c.DrawTextCentered(x+w/2, y+(h-24)/2-2, label, FontBold, 24, InkBlack)
+		c.DrawTextBoxCentered(x, y, w, h, label, FontBold, 23, InkBlack)
 	}
 	c.AddHit(hitID, x, y, w, h)
 }

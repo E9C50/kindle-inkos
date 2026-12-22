@@ -141,6 +141,28 @@ func (cm *CoverManager) RenderCover(
 	c.AddHit("cover:wake", 220, 0, c.Width()-440, c.Height())
 }
 
+// RenderPureShutdownCover renders a completely clean, text-free full-bleed artwork cover
+// shown permanently after power-off (0 mW power consumption on E-Ink).
+func (cm *CoverManager) RenderPureShutdownCover(c *Canvas, cfg config.CoverConfig, idx int) {
+	c.Clear(InkWhite)
+	if len(cm.files) > 0 {
+		total := len(cm.files)
+		normIdx := ((idx % total) + total) % total
+		if f, err := os.Open(cm.files[normIdx]); err == nil {
+			img, _, decErr := image.Decode(f)
+			_ = f.Close()
+			if decErr == nil && img != nil {
+				c.DrawCoverImage(img, cfg.Dither)
+				c.AddHit("cover:wake", 0, 0, c.Width(), c.Height())
+				return
+			}
+		}
+	}
+	// Built-in pure full-bleed Ink-Wash Zen Mountain Landscape (ZERO text, ZERO overlays, ZERO borders)
+	drawInkLandscapePure(c)
+	c.AddHit("cover:wake", 0, 0, c.Width(), c.Height())
+}
+
 func drawCoverStatusBar(c *Canvas, snap providers.Snapshot, batt hal.BatteryStatus, now time.Time) {
 	c.FillRect(0, 0, c.Width(), 68, InkWhite)
 	c.HLine(0, 68, c.Width(), 2, InkBlack)
@@ -573,6 +595,20 @@ func drawSplitFlapTile(c *Canvas, x, y, w, h int, digits, cornerTag string) {
 // ============================================================================
 
 func drawInkLandscapeCover(c *Canvas, cfg config.CoverConfig, now time.Time) {
+	drawInkLandscapePure(c)
+	w, h := c.Width(), c.Height()
+	// Crisp outer gallery border + vertical Chinese seal & quote at top-left
+	c.StrokeRect(28, 28, w-56, h-56, 2, InkBlack)
+	c.FillRoundedRect(76, 80, 56, 56, 6, InkBlack)
+	c.DrawTextBoxCentered(76, 80, 56, 56, "墨", FontBold, 32, InkWhite)
+	c.DrawText(152, 86, "INK·OS  ·  "+fmt.Sprintf("%02d月%02d日", now.Month(), now.Day()), FontMono, 22, InkDark)
+	if cfg.Quote != "" {
+		c.DrawText(152, 120, cfg.Quote, FontBold, 32, InkBlack)
+	}
+}
+
+// drawInkLandscapePure draws the pure full-bleed 16-level dithered ink-wash mountain artwork with ZERO text or borders.
+func drawInkLandscapePure(c *Canvas) {
 	w, h := c.Width(), c.Height()
 	c.Clear(InkWhite)
 
@@ -660,15 +696,6 @@ func drawInkLandscapeCover(c *Canvas, cfg config.CoverConfig, now time.Time) {
 				}
 			}
 		}
-	}
-
-	// Crisp outer gallery border + vertical Chinese seal & quote at top-left
-	c.StrokeRect(28, 28, w-56, h-56, 2, InkBlack)
-	c.FillRoundedRect(76, 80, 56, 56, 6, InkBlack)
-	c.DrawTextCentered(104, 92, "墨", FontBold, 32, InkWhite)
-	c.DrawText(152, 86, "INK·OS  ·  "+fmt.Sprintf("%02d月%02d日", now.Month(), now.Day()), FontMono, 22, InkDark)
-	if cfg.Quote != "" {
-		c.DrawText(152, 120, cfg.Quote, FontBold, 32, InkBlack)
 	}
 }
 

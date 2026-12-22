@@ -8,19 +8,22 @@ import (
 type RefreshMode int
 
 const (
-	RefreshFast RefreshMode = iota // DU waveform + partial update (fast, crisp B&W)
-	RefreshGray                    // GC16 waveform + partial update (16-level gray, minimal flash)
-	RefreshFull                    // GC16 waveform + full update (anti-ghosting clean flash)
+	RefreshFast  RefreshMode = iota // Carta REAGL no-flash update (crisp light-mode turns)
+	RefreshGray                     // GC16_FAST full-frame update (clean UI transitions)
+	RefreshFull                     // GC16 flashing full wipe (anti-ghosting clear)
+	RefreshNight                    // Carta GL16_INV dark-mode update (ZERO white flash!)
 )
 
 func (m RefreshMode) String() string {
 	switch m {
 	case RefreshFast:
-		return "FAST(DU)"
+		return "FAST(REAGL)"
 	case RefreshGray:
-		return "GRAY(GC16)"
+		return "GRAY(GC16F)"
 	case RefreshFull:
 		return "FULL(GC16)"
+	case RefreshNight:
+		return "NIGHT(GL16_INV)"
 	default:
 		return "UNKNOWN"
 	}
@@ -79,6 +82,8 @@ type Power interface {
 	Frontlight() int
 	SetFrontlight(level int) error // 0..24 on KPW3
 	SuspendUntil(d time.Duration) error
+	Reboot() error
+	PowerOff() error
 }
 
 type Network interface {

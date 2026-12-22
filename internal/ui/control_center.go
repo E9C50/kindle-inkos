@@ -27,9 +27,19 @@ func DrawControlCenter(c *Canvas, st RenderState) {
 	pad := 32
 	cw := w - pad*2
 
-	// Top header inside control center
-	c.DrawPill(pad, 16, "控制中心", 20, InkBlack, InkWhite, false)
-	c.DrawText(pad+132, 20, st.Now.Format("15:04")+"  ·  "+formatCNDate(st.Now)+" "+weekdayCN(st.Now.Weekday()), FontBold, 24, InkBlack)
+	// Top header inside control center (optically vertically centered in 0..66)
+	const headH = 66
+	pw := c.DrawPill(pad, (headH-36)/2, "控制中心", 20, InkBlack, InkWhite, false)
+	c.DrawTextVCentered(pad+pw+14, 0, headH, st.Now.Format("15:04")+"  ·  "+formatCNDate(st.Now)+" "+weekdayCN(st.Now.Weekday()), FontBold, 23, InkBlack)
+
+	battStr := "--%"
+	if st.Battery.Percent >= 0 {
+		battStr = fmt.Sprintf("%d%%", st.Battery.Percent)
+	}
+	battTextW := c.Fonts.MeasureString(FontMono, 22, battStr)
+	c.DrawTextRightVCentered(w-pad, 0, headH, battStr, FontMono, 22, InkBlack)
+	battIconX := w - pad - battTextW - 10 - 50
+	c.DrawBatteryIcon(battIconX, (headH-22)/2, st.Battery.Percent, st.Battery.Charging)
 
 	netBadge := "离线"
 	if st.AirplaneMode {
@@ -41,14 +51,8 @@ func DrawControlCenter(c *Canvas, st RenderState) {
 			netBadge = "Wi-Fi 已连"
 		}
 	}
-	c.DrawTextRight(w-212, 21, netBadge, FontMono, 20, InkMid)
-	c.DrawBatteryIcon(w-188, 20, st.Battery.Percent, st.Battery.Charging)
-	battStr := "--%"
-	if st.Battery.Percent >= 0 {
-		battStr = fmt.Sprintf("%d%%", st.Battery.Percent)
-	}
-	c.DrawTextRight(w-pad, 19, battStr, FontMono, 22, InkBlack)
-	c.HLine(pad, 66, cw, 1, InkRule)
+	c.DrawTextRightVCentered(battIconX-18, 0, headH, netBadge, FontMono, 20, InkMid)
+	c.HLine(pad, headH, cw, 1, InkRule)
 
 	// Row 1: 4 Official-style Quick Toggle Tiles with crisp vector monochrome icons (y: 86..218)
 	tileY, tileH := 86, 132
@@ -167,11 +171,11 @@ func DrawControlCenter(c *Canvas, st RenderState) {
 		active := st.Frontlight == pr.val
 		if active {
 			c.FillRoundedRect(px, pY, pW, 48, 24, InkBlack)
-			c.DrawTextCentered(px+pW/2, pY+12, pr.label, FontBold, 21, InkWhite)
+			c.DrawTextBoxCentered(px, pY, pW, 48, pr.label, FontBold, 21, InkWhite)
 		} else {
 			c.FillRoundedRect(px, pY, pW, 48, 24, InkWhite)
 			c.StrokeRoundedRect(px, pY, pW, 48, 24, 2, InkBlack)
-			c.DrawTextCentered(px+pW/2, pY+12, pr.label, FontBold, 21, InkBlack)
+			c.DrawTextBoxCentered(px, pY, pW, 48, pr.label, FontBold, 21, InkBlack)
 		}
 		c.AddHit(pr.id, px, pY, pW, 48)
 	}
@@ -193,13 +197,13 @@ func DrawControlCenter(c *Canvas, st RenderState) {
 		ax := pad + i*(actW+gap)
 		c.FillRoundedRect(ax, actY, actW, actH, 14, InkWhite)
 		c.StrokeRoundedRect(ax, actY, actW, actH, 14, 2, InkBlack)
-		c.DrawTextCentered(ax+actW/2, actY+22, ac.label, FontBold, 24, InkBlack)
-		c.DrawTextCentered(ax+actW/2, actY+58, ac.sub, FontRegular, 18, InkMid)
+		c.DrawTextBoxCentered(ax, actY+12, actW, 44, ac.label, FontBold, 24, InkBlack)
+		c.DrawTextBoxCentered(ax, actY+54, actW, 34, ac.sub, FontRegular, 18, InkMid)
 		c.AddHit(ac.id, ax, actY, actW, actH)
 	}
 
 	// Bottom pull-up close handle (y: 594..674)
-	c.DrawTextCentered(w/2, 598, "上滑或轻触下方空白收起控制中心", FontRegular, 20, InkMid)
+	c.DrawTextBoxCentered(pad, 588, cw, 44, "上滑或轻触下方空白收起控制中心", FontRegular, 20, InkMid)
 	c.FillRoundedRect(w/2-60, 646, 120, 8, 4, InkDark)
 	c.AddHit("cc:close", pad, 586, cw, 92)
 }
@@ -219,8 +223,8 @@ func drawQuickToggleTile(c *Canvas, x, y, w, h int, kind, label, sub string, act
 	}
 
 	drawCCVectorIcon(c, x+w/2, y+34, kind, fg, bg)
-	c.DrawTextCentered(x+w/2, y+64, label, FontBold, 24, fg)
-	c.DrawTextCentered(x+w/2, y+96, c.Fonts.Truncate(FontRegular, 18, sub, w-20), FontRegular, 18, subCol)
+	c.DrawTextBoxCentered(x, y+60, w, 34, label, FontBold, 24, fg)
+	c.DrawTextBoxCentered(x, y+94, w, 28, c.Fonts.Truncate(FontRegular, 18, sub, w-20), FontRegular, 18, subCol)
 	c.AddHit(hitID, x, y, w, h)
 }
 

@@ -32,12 +32,18 @@ type App struct {
 	portalURLHint  string
 	loc            *time.Location
 	simMode        bool
-	page           ui.Page
-	calMonth       time.Time
-	snap           providers.Snapshot
-	coverManualIdx int
-	overlayMode    string
-	refreshMin     int
+	page             ui.Page
+	calMonth         time.Time
+	calCompact       bool
+	calWeekAnchor    time.Time
+	snap             providers.Snapshot
+	coverManualIdx   int
+	coverBacklightS  int
+	savedFrontlight  int
+	coverBLTimer     *time.Timer
+	shutdownCoverArt bool
+	overlayMode      string
+	refreshMin       int
 	partialCount   int
 	totalRefreshes int
 	fullRefreshes  int
@@ -99,11 +105,14 @@ func New(cfgPath string, cfg *config.Config, sys *hal.System, simMode bool) *App
 		covers:       covers,
 		loc:          loc,
 		simMode:      simMode,
-		page:         ui.PageDashboard,
-		calMonth:     time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc),
-		snap:         mgr.LoadCached(),
-		overlayMode:  cfg.Cover.Overlay,
-		refreshMin:   cfg.Device.RefreshIntervalMin,
+		page:            ui.PageDashboard,
+		calMonth:        time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc),
+		calCompact:      true,
+		calWeekAnchor:   now,
+		snap:            mgr.LoadCached(),
+		coverBacklightS: cfg.Device.CoverBacklightOffSec,
+		overlayMode:     cfg.Cover.Overlay,
+		refreshMin:      cfg.Device.RefreshIntervalMin,
 		lastInteract: now,
 		darkMode:     rStore.Style().DarkMode,
 		wrClient:     wrClient,
@@ -181,16 +190,45 @@ func (a *App) OnCoversUpdated() {
 func (a *App) SetPage(p ui.Page) {
 	a.mu.Lock()
 	changed := a.page != p
+	wasCover := a.page == ui.PageCover || a.shutdownCoverArt
 	a.page = p
+	a.shutdownCoverArt = false
 	a.controlCenterOpen = false
 	a.lastInteract = time.Now().In(a.loc)
+	if p != ui.PageCover {
+		a.cancelCoverBLTimerLocked()
+	}
+	dark := a.darkMode
 	a.mu.Unlock()
+
+	if wasCover && p != ui.PageCover {
+		a.restoreSavedFrontlight()
+	}
 	if changed {
-		// Full GC16 wipe when switching top-level views eliminates any old-page overlap!
-		a.RenderNow(hal.RefreshFull)
+		if dark {
+			a.RenderNow(hal.RefreshNight)
+		} else {
+			a.RenderNow(hal.RefreshFull)
+		}
 	} else {
 		a.RenderNow(hal.RefreshGray)
 	}
+}
+
+func (a *App) SetCalCompact(compact bool) {
+	a.mu.Lock()
+	a.calCompact = compact
+	a.mu.Unlock()
+	a.RenderNow(hal.RefreshGray)
+}
+
+func (a *App) ShowShutdownCoverPreview() {
+	a.mu.Lock()
+	a.shutdownCoverArt = true
+	a.controlCenterOpen = false
+	a.toast = ""
+	a.mu.Unlock()
+	a.RenderForceFull()
 }
 
 // Helper methods used by -export-preview to capture every v2.0 screen cleanly
@@ -265,6 +303,22 @@ func (a *App) ShowToast(msg string, dur time.Duration) {
 }
 
 func (a *App) RenderNow(requested hal.RefreshMode) {
+	a.renderInternal(requested, true, false)
+}
+
+// RenderForceFull forces an explicit GC16 anti-ghosting wipe even in Dark Mode
+// (used ONLY when toggling Dark Mode, tapping "全刷清残影", shutting down, or initial boot).
+func (a *App) RenderForceFull() {
+	a.renderInternal(hal.RefreshFull, false, true)
+}
+
+// renderPassive redraws background clock/data updates silently without incrementing
+// the periodic anti-ghosting counter (prevents unwanted full-screen flashes while idle!).
+func (a *App) renderPassive(requested hal.RefreshMode) {
+	a.renderInternal(requested, false, false)
+}
+
+func (a *App) renderInternal(requested hal.RefreshMode, allowAutoFull, forceFullInDark bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -274,13 +328,22 @@ func (a *App) RenderNow(requested hal.RefreshMode) {
 	}
 
 	mode := requested
-	if mode != hal.RefreshFull {
-		a.partialCount++
-		if a.partialCount >= a.cfg.Device.FullRefreshEvery {
-			mode = hal.RefreshFull
+	if a.darkMode && !a.shutdownCoverArt && !forceFullInDark {
+		// KPW3 Carta GL16_INV dark-mode waveform: EVERY normal page turn & UI update
+		// renders cleanly with ZERO white flash!
+		mode = hal.RefreshNight
+	}
+	if allowAutoFull && !a.darkMode {
+		if mode != hal.RefreshFull {
+			a.partialCount++
+			if a.cfg.Device.FullRefreshEvery > 0 && a.partialCount >= a.cfg.Device.FullRefreshEvery {
+				mode = hal.RefreshFull
+				a.partialCount = 0
+			}
+		} else {
 			a.partialCount = 0
 		}
-	} else {
+	} else if mode == hal.RefreshFull {
 		a.partialCount = 0
 	}
 
@@ -311,6 +374,8 @@ func (a *App) RenderNow(requested hal.RefreshMode) {
 		Page:              a.page,
 		Now:               now,
 		CalMonth:          a.calMonth,
+		CalCompact:        a.calCompact,
+		CalWeekAnchor:     a.calWeekAnchor,
 		Snapshot:          a.snap,
 		Battery:           a.sys.Power.Battery(),
 		WiFi:              wifi,
@@ -319,6 +384,7 @@ func (a *App) RenderNow(requested hal.RefreshMode) {
 		FullRefreshCnt:    a.fullRefreshes,
 		CoverIndex:        coverIdx,
 		CoverName:         a.covers.NameAt(coverIdx),
+		CoverBacklightS:   a.coverBacklightS,
 		StatusToast:       a.toast,
 		RefreshInterval:   a.refreshMin,
 		OverlayMode:       a.overlayMode,
@@ -326,8 +392,9 @@ func (a *App) RenderNow(requested hal.RefreshMode) {
 		PortalRunning:     portalRunning,
 		Config:            &cfgCopy,
 		Covers:            a.covers,
+		ShutdownCoverArt:  a.shutdownCoverArt,
 		ControlCenterOpen: a.controlCenterOpen,
-		DarkMode:          a.darkMode,
+		DarkMode:          a.darkMode && !a.shutdownCoverArt,
 		AirplaneMode:      a.sys.Network.AirplaneMode(),
 		StandaloneBoot:    a.sys.Launcher.StandaloneBootInstalled(),
 
@@ -372,20 +439,27 @@ func (a *App) HandleEvent(ctx context.Context, ev hal.InputEvent) {
 	curPage := a.page
 	ccOpen := a.controlCenterOpen
 	qrOpen := a.wrQRActive
+	shutArt := a.shutdownCoverArt
 	readerOverlay := a.readerMenuOpen || a.readerTOCOpen || a.readerAaOpen
 	a.mu.Unlock()
+
+	// In simulator shutdown artwork preview, any tap/power key wakes back to Dashboard cleanly
+	if shutArt {
+		a.wakeFromCover()
+		return
+	}
 
 	switch ev.Type {
 	case hal.EventPowerKey, hal.EventLidClose:
 		if curPage == ui.PageCover {
-			a.SetPage(ui.PageDashboard)
+			a.wakeFromCover()
 		} else {
 			a.enterCoverMode(ctx)
 		}
 		return
 	case hal.EventLidOpen:
 		if curPage == ui.PageCover {
-			a.SetPage(ui.PageDashboard)
+			a.wakeFromCover()
 		}
 		return
 	case hal.EventSwipeDown:
@@ -513,8 +587,13 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 	case "cc:close":
 		a.mu.Lock()
 		a.controlCenterOpen = false
+		dark := a.darkMode
 		a.mu.Unlock()
-		a.RenderNow(hal.RefreshFull)
+		if dark {
+			a.RenderNow(hal.RefreshNight)
+		} else {
+			a.RenderNow(hal.RefreshFull)
+		}
 	case "cc:noop", "weread:qr_noop", "reader:noop", "toc:noop", "aa:noop":
 		return
 	case "cc:airplane":
@@ -544,7 +623,7 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		st.DarkMode = a.darkMode
 		a.readerStore.SetStyle(st)
 		a.mu.Unlock()
-		a.RenderNow(hal.RefreshFull)
+		a.RenderForceFull()
 	case "cc:settings":
 		a.SetPage(ui.PageSettings)
 	case "cc:fl_minus":
@@ -602,7 +681,7 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.mu.Lock()
 		a.controlCenterOpen = false
 		a.mu.Unlock()
-		a.RenderNow(hal.RefreshFull)
+		a.RenderForceFull()
 	case "cc:usb_mode":
 		a.mu.Lock()
 		a.controlCenterOpen = false
@@ -619,8 +698,10 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.enterCoverMode(ctx)
 
 	// -------------------- MAIN NAVIGATION --------------------
-	case "nav:dashboard", "cover:wake":
+	case "nav:dashboard":
 		a.SetPage(ui.PageDashboard)
+	case "cover:wake":
+		a.wakeFromCover()
 	case "nav:calendar":
 		a.SetPage(ui.PageCalendar)
 	case "nav:monitors":
@@ -831,20 +912,34 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.stepCover(1)
 	case "cover:prev":
 		a.stepCover(-1)
+	case "cal:toggle_compact":
+		a.mu.Lock()
+		a.calCompact = !a.calCompact
+		a.mu.Unlock()
+		a.RenderNow(hal.RefreshGray)
 	case "cal:prev":
 		a.mu.Lock()
-		a.calMonth = a.calMonth.AddDate(0, -1, 0)
+		if a.calCompact {
+			a.calWeekAnchor = a.calWeekAnchor.AddDate(0, 0, -7)
+		} else {
+			a.calMonth = a.calMonth.AddDate(0, -1, 0)
+		}
 		a.mu.Unlock()
 		a.RenderNow(hal.RefreshGray)
 	case "cal:next":
 		a.mu.Lock()
-		a.calMonth = a.calMonth.AddDate(0, 1, 0)
+		if a.calCompact {
+			a.calWeekAnchor = a.calWeekAnchor.AddDate(0, 0, 7)
+		} else {
+			a.calMonth = a.calMonth.AddDate(0, 1, 0)
+		}
 		a.mu.Unlock()
 		a.RenderNow(hal.RefreshGray)
 	case "cal:today":
 		a.mu.Lock()
 		now := time.Now().In(a.loc)
 		a.calMonth = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, a.loc)
+		a.calWeekAnchor = now
 		a.mu.Unlock()
 		a.RenderNow(hal.RefreshGray)
 	case "act:refresh":
@@ -856,7 +951,7 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 			a.ShowToast("同步完成", 2*time.Second)
 		}()
 	case "act:full_refresh":
-		a.RenderNow(hal.RefreshFull)
+		a.RenderForceFull()
 	case "act:fl_off":
 		_ = a.sys.Power.SetFrontlight(0)
 		a.RenderNow(hal.RefreshFast)
@@ -902,6 +997,48 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		}
 		a.mu.Unlock()
 		a.RenderNow(hal.RefreshFast)
+	case "act:cover_bl_cycle":
+		a.mu.Lock()
+		switch a.coverBacklightS {
+		case 5:
+			a.coverBacklightS = 15
+		case 15:
+			a.coverBacklightS = 30
+		case 30:
+			a.coverBacklightS = -1
+		default:
+			a.coverBacklightS = 5
+		}
+		nextS := a.coverBacklightS
+		a.mu.Unlock()
+		updated := a.GetConfig()
+		updated.Device.CoverBacklightOffSec = nextS
+		_ = config.Save(a.cfgPath, updated)
+		if nextS < 0 {
+			a.ShowToast("封面背光已设为：常亮不自动熄灭", 2*time.Second)
+		} else {
+			a.ShowToast(fmt.Sprintf("进入封面 %d 秒后自动关闭背光", nextS), 2*time.Second)
+		}
+	case "act:reboot":
+		a.ShowToast("正在安全重启 Kindle...", 3*time.Second)
+		if err := a.sys.Power.Reboot(); err != nil {
+			a.ShowToast(err.Error(), 3*time.Second)
+		}
+	case "act:poweroff":
+		a.mu.Lock()
+		a.cancelCoverBLTimerLocked()
+		a.shutdownCoverArt = true
+		a.controlCenterOpen = false
+		a.toast = ""
+		a.mu.Unlock()
+		// Paint pure text-free full-bleed artwork onto E-Ink BEFORE cutting power!
+		a.RenderForceFull()
+		if !a.simMode {
+			_ = a.sys.Network.SetPowerSave(true)
+		}
+		if err := a.sys.Power.PowerOff(); err != nil {
+			a.ShowToast("关机失败: "+err.Error(), 3*time.Second)
+		}
 	case "act:restore_amazon":
 		a.ShowToast("正在临时恢复亚马逊原厂界面...", 3*time.Second)
 		if err := a.sys.Launcher.RestoreAmazonFramework(); err != nil {
@@ -1358,12 +1495,74 @@ func (a *App) reportCurrentProgressAsync() {
 // COVER, PAGE CYCLING & MAIN EVENT LOOP
 // ============================================================================
 
+func (a *App) cancelCoverBLTimerLocked() {
+	if a.coverBLTimer != nil {
+		a.coverBLTimer.Stop()
+		a.coverBLTimer = nil
+	}
+}
+
+func (a *App) scheduleCoverBacklightOffLocked() {
+	a.cancelCoverBLTimerLocked()
+	delay := a.coverBacklightS
+	if delay <= 0 {
+		return
+	}
+	a.coverBLTimer = time.AfterFunc(time.Duration(delay)*time.Second, func() {
+		a.mu.Lock()
+		stillCover := a.page == ui.PageCover && !a.shutdownCoverArt
+		a.mu.Unlock()
+		if stillCover {
+			cur := a.sys.Power.Frontlight()
+			if cur > 0 {
+				a.mu.Lock()
+				a.savedFrontlight = cur
+				a.mu.Unlock()
+				_ = a.sys.Power.SetFrontlight(0)
+			}
+		}
+	})
+}
+
+func (a *App) restoreSavedFrontlight() {
+	a.mu.Lock()
+	saved := a.savedFrontlight
+	a.mu.Unlock()
+	if saved > 0 && a.sys.Power.Frontlight() == 0 {
+		_ = a.sys.Power.SetFrontlight(saved)
+	}
+}
+
+func (a *App) wakeFromCover() {
+	a.mu.Lock()
+	a.cancelCoverBLTimerLocked()
+	a.shutdownCoverArt = false
+	a.page = ui.PageDashboard
+	a.lastInteract = time.Now().In(a.loc)
+	dark := a.darkMode
+	a.mu.Unlock()
+
+	a.restoreSavedFrontlight()
+	if dark {
+		a.RenderNow(hal.RefreshNight)
+	} else {
+		a.RenderNow(hal.RefreshFull)
+	}
+}
+
 func (a *App) stepCover(delta int) {
+	a.restoreSavedFrontlight()
 	a.mu.Lock()
 	a.covers.Rescan()
 	a.coverManualIdx += delta
+	a.scheduleCoverBacklightOffLocked()
+	dark := a.darkMode
 	a.mu.Unlock()
-	a.RenderNow(hal.RefreshFull)
+	if dark {
+		a.RenderNow(hal.RefreshNight)
+	} else {
+		a.RenderNow(hal.RefreshFull)
+	}
 }
 
 func (a *App) cyclePage(delta int) {
@@ -1378,43 +1577,40 @@ func (a *App) cyclePage(delta int) {
 	}
 	next := (idx + delta + len(order)) % len(order)
 	a.page = order[next]
+	dark := a.darkMode
 	a.mu.Unlock()
-	a.RenderNow(hal.RefreshFull)
+	if dark {
+		a.RenderNow(hal.RefreshNight)
+	} else {
+		a.RenderNow(hal.RefreshFull)
+	}
 }
 
 func (a *App) enterCoverMode(ctx context.Context) {
+	curFL := a.sys.Power.Frontlight()
 	a.mu.Lock()
-	a.page = ui.PageCover
-	a.controlCenterOpen = false
-	a.mu.Unlock()
-	a.RenderNow(hal.RefreshFull)
-
-	// On real Kindle hardware, enter deep RTC sleep when in power-saving cover mode
-	if !a.simMode && a.cfg.Device.DeepSleepEnabled {
-		go func() {
-			if a.cfg.Device.WiFiPowerSave {
-				_ = a.sys.Network.SetPowerSave(true)
-			}
-			sleepDur := time.Duration(a.refreshMin) * time.Minute
-			log.Printf("[InkOS] entering RTC deep sleep for %s", sleepDur)
-			_ = a.sys.Power.SuspendUntil(sleepDur)
-			// Woke up from RTC alarm or power key
-			a.mu.Lock()
-			stillCover := a.page == ui.PageCover
-			a.mu.Unlock()
-			if stillCover {
-				rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-				a.RefreshData(rctx)
-				cancel()
-				a.RenderNow(hal.RefreshFull)
-			}
-		}()
+	if curFL > 0 {
+		a.savedFrontlight = curFL
 	}
+	a.page = ui.PageCover
+	a.shutdownCoverArt = false
+	a.controlCenterOpen = false
+	a.scheduleCoverBacklightOffLocked()
+	dark := a.darkMode
+	a.mu.Unlock()
+
+	if dark {
+		a.RenderNow(hal.RefreshNight)
+	} else {
+		a.RenderNow(hal.RefreshFull)
+	}
+	// Keep CPU in lightweight Go select-idle so touchscreen wake, swipe cover switching,
+	// and real-time minute clock updates work instantaneously!
 }
 
 func (a *App) Run(ctx context.Context) error {
 	// Initial paint with cached data so screen is instant on boot
-	a.RenderNow(hal.RefreshFull)
+	a.RenderForceFull()
 
 	// Immediate initial Wi-Fi sync
 	go func() {
@@ -1449,14 +1645,19 @@ func (a *App) Run(ctx context.Context) error {
 			curPage := a.page
 			a.mu.Unlock()
 
-			// Periodic Wi-Fi data sync (pause aggressive background sync during reading unless stale)
+			// Periodic Wi-Fi data sync (silent redraw, never interrupts active reading or shutdown artwork)
 			if time.Since(lastSync) >= refreshDur && !a.sys.Network.AirplaneMode() {
 				lastSync = time.Now()
 				go func() {
 					rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 					defer cancel()
 					a.RefreshData(rctx)
-					a.RenderNow(hal.RefreshGray)
+					a.mu.Lock()
+					skipRedraw := a.page == ui.PageReader || a.shutdownCoverArt
+					a.mu.Unlock()
+					if !skipRedraw {
+						a.renderPassive(hal.RefreshFast)
+					}
 				}()
 			}
 
@@ -1466,15 +1667,21 @@ func (a *App) Run(ctx context.Context) error {
 				effectiveIdle *= 3
 			}
 			portalBusy := a.portal.IsRunning() || curPage == ui.PageServerConfig
-			if !a.simMode && !portalBusy && effectiveIdle > 0 && curPage != ui.PageCover && idleElapsed >= effectiveIdle {
+			if !a.simMode && !portalBusy && effectiveIdle > 0 && curPage != ui.PageCover && !a.shutdownCoverArt && idleElapsed >= effectiveIdle {
 				a.enterCoverMode(ctx)
 				continue
 			}
 
-			// Minute tick redraw
+			// Silent minute-tick clock update (keeps Cover & Dashboard clock accurate every minute
+			// WITHOUT ever triggering periodic full-screen flashing or interrupting reading!)
 			if now.Minute() != lastMin {
 				lastMin = now.Minute()
-				a.RenderNow(hal.RefreshFast)
+				a.mu.Lock()
+				skipClock := a.page == ui.PageReader || a.shutdownCoverArt
+				a.mu.Unlock()
+				if !skipClock {
+					a.renderPassive(hal.RefreshFast)
+				}
 			}
 		}
 	}
