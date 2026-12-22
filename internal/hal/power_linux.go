@@ -42,6 +42,8 @@ func NewKindlePower(defaultFL int) *KindlePower {
 		}
 	}
 	kp := &KindlePower{frontlightPath: flPath, maxBrightness: maxBright, frontlightVal: defaultFL}
+	// Prevent Kindle stock powerd idle screensaver/suspend so lock-screen clock stays live
+	_ = exec.Command("lipc-set-prop", "-i", "com.lab126.powerd", "preventScreenSaver", "1").Run()
 	// Preserve current hardware brightness on startup unless user explicitly configured > 0 default
 	if defaultFL > 0 {
 		_ = kp.SetFrontlight(defaultFL)
@@ -226,13 +228,9 @@ type KindleNetwork struct {
 }
 
 func NewKindleNetwork() *KindleNetwork {
-	kn := &KindleNetwork{}
-	if out, err := exec.Command("lipc-get-prop", "com.lab126.cmd", "wirelessEnable").Output(); err == nil {
-		if strings.TrimSpace(string(out)) == "0" {
-			kn.airplane = true
-		}
-	}
-	return kn
+	// Never permanently lock into Airplane Mode on boot even if wirelessEnable was 0
+	// during early boot or after an earlier session; user can toggle Airplane Mode in Control Center.
+	return &KindleNetwork{airplane: false}
 }
 
 func (n *KindleNetwork) AirplaneMode() bool {
@@ -307,30 +305,34 @@ func (n *KindleNetwork) EnsureConnected(timeout time.Duration) error {
 	if n.hasLiveWiFiAndDNS() {
 		return nil
 	}
-	// Wake Kindle Wi-Fi via LIPC
-	_ = exec.Command("lipc-set-prop", "com.lab126.cmd", "wirelessEnable", "1").Run()
-	_ = exec.Command("lipc-set-prop", "com.lab126.wifid", "enable", "1").Run()
+	// Wake Kindle Wi-Fi via integer LIPC properties (-i required on KPW3)
+	_ = exec.Command("lipc-set-prop", "-i", "com.lab126.cmd", "wirelessEnable", "1").Run()
+	_ = exec.Command("lipc-set-prop", "-i", "com.lab126.wifid", "enable", "1").Run()
 
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if n.hasLiveWiFiAndDNS() {
+			st := n.Status()
+			log.Printf("[Net] Wi-Fi ready: ip=%s ssid=%s", st.IP, st.SSID)
 			return nil
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	if n.Status().Connected {
+	if st := n.Status(); st.Connected {
+		log.Printf("[Net] Wi-Fi connected (DNS fallback): ip=%s ssid=%s", st.IP, st.SSID)
 		return nil
 	}
+	log.Printf("[Net] Wi-Fi connect timeout after %s", timeout)
 	return fmt.Errorf("wifi connect timeout after %s", timeout)
 }
 
 func (n *KindleNetwork) SetPowerSave(sleep bool) error {
 	if sleep {
-		_ = exec.Command("lipc-set-prop", "com.lab126.wifid", "enable", "0").Run()
-		_ = exec.Command("lipc-set-prop", "com.lab126.cmd", "wirelessEnable", "0").Run()
+		_ = exec.Command("lipc-set-prop", "-i", "com.lab126.wifid", "enable", "0").Run()
+		_ = exec.Command("lipc-set-prop", "-i", "com.lab126.cmd", "wirelessEnable", "0").Run()
 	} else {
-		_ = exec.Command("lipc-set-prop", "com.lab126.cmd", "wirelessEnable", "1").Run()
-		_ = exec.Command("lipc-set-prop", "com.lab126.wifid", "enable", "1").Run()
+		_ = exec.Command("lipc-set-prop", "-i", "com.lab126.cmd", "wirelessEnable", "1").Run()
+		_ = exec.Command("lipc-set-prop", "-i", "com.lab126.wifid", "enable", "1").Run()
 	}
 	return nil
 }
@@ -361,7 +363,10 @@ func (l *KindleLauncher) LaunchKOReader(scriptPath string) error {
 }
 
 func (l *KindleLauncher) RestoreAmazonFramework() error {
-	_ = exec.Command("lipc-set-prop", "com.lab126.powerd", "preventScreenSaver", "0").Run()
+	if l.input != nil {
+		l.input.Pause()
+	}
+	_ = exec.Command("lipc-set-prop", "-i", "com.lab126.powerd", "preventScreenSaver", "0").Run()
 	_ = exec.Command("initctl", "emit", "inkos_start_stock_ui").Run()
 	_ = exec.Command("start", "lab126_gui").Run()
 	_ = exec.Command("start", "framework").Run()
@@ -374,7 +379,7 @@ func (l *KindleLauncher) RestoreAmazonFramework() error {
 func (l *KindleLauncher) EnterUSBStorageMode() error {
 	_ = exec.Command("sync").Run()
 	_ = exec.Command("start", "volumd").Run()
-	_ = exec.Command("lipc-set-prop", "com.lab126.volumd", "usbExport", "1").Run()
+	_ = exec.Command("lipc-set-prop", "-i", "com.lab126.volumd", "usbExport", "1").Run()
 	return nil
 }
 

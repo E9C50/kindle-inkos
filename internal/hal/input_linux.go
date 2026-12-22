@@ -31,6 +31,9 @@ const (
 
 	// EVIOCGABS(abs) = _IOR('E', 0x40 + abs, struct input_absinfo [24 bytes])
 	eviocgabsBase = 0x80184540
+	// EVIOCGRAB = _IOW('E', 0x90, int): exclusively capture touch + power button + lid events
+	// so Kindle's stock powerd never suspends CPU to RAM or disables Wi-Fi on lock!
+	eviocgrab = 0x40044590
 )
 
 type inputAbsInfo struct {
@@ -65,14 +68,35 @@ func OpenKindleInput(width, height int) *KindleInput {
 }
 
 func (k *KindleInput) Events() <-chan InputEvent { return k.events }
-func (k *KindleInput) Pause()                    { k.paused.Store(true) }
-func (k *KindleInput) Resume()                   { k.paused.Store(false) }
+
+func (k *KindleInput) Pause() {
+	k.paused.Store(true)
+	k.grabAll(false)
+}
+
+func (k *KindleInput) Resume() {
+	k.grabAll(true)
+	k.paused.Store(false)
+}
+
+func (k *KindleInput) grabAll(on bool) {
+	val := uintptr(0)
+	if on {
+		val = 1
+	}
+	k.mu.Lock()
+	for _, f := range k.files {
+		_ = ioctl(f.Fd(), eviocgrab, val)
+	}
+	k.mu.Unlock()
+}
 
 func (k *KindleInput) Close() error {
 	k.stopOnce.Do(func() {
 		close(k.stopCh)
 		k.mu.Lock()
 		for _, f := range k.files {
+			_ = ioctl(f.Fd(), eviocgrab, 0)
 			_ = f.Close()
 		}
 		k.files = nil
@@ -88,6 +112,7 @@ func (k *KindleInput) scanAndStart() {
 		if err != nil {
 			continue
 		}
+		_ = ioctl(f.Fd(), eviocgrab, 1)
 		k.mu.Lock()
 		k.files = append(k.files, f)
 		k.mu.Unlock()

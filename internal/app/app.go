@@ -299,16 +299,19 @@ func (a *App) RefreshData(ctx context.Context) {
 	wifiMuted := a.userDisabledWiFi
 	a.mu.Unlock()
 	if a.sys.Network.AirplaneMode() || wifiMuted {
+		log.Printf("[Sync] skipped (airplane=%v wifiMuted=%v)", a.sys.Network.AirplaneMode(), wifiMuted)
 		return
 	}
-	if !a.simMode && !a.sys.Network.Status().Connected {
-		_ = a.sys.Network.EnsureConnected(15 * time.Second)
+	if !a.simMode {
+		_ = a.sys.Network.EnsureConnected(18 * time.Second)
 	}
 	a.mu.Lock()
 	prev := a.snap
 	a.mu.Unlock()
 
 	snap := a.mgr.RefreshAll(ctx, prev)
+	log.Printf("[Sync] completed: quotas=%d servers=%d events=%d lastErr=%q",
+		len(snap.Quotas), len(snap.Servers), len(snap.Events), snap.LastError)
 
 	a.mu.Lock()
 	a.snap = snap
@@ -1008,9 +1011,12 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.mu.Unlock()
 		a.RenderNow(hal.RefreshGray)
 	case "act:refresh":
+		a.mu.Lock()
+		a.userDisabledWiFi = false
+		a.mu.Unlock()
 		a.ShowToast("正在通过 Wi-Fi 同步最新数据...", 3*time.Second)
 		go func() {
-			rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
 			a.RefreshData(rctx)
 			a.ShowToast("同步完成", 2*time.Second)
@@ -1721,6 +1727,15 @@ func (a *App) enterCoverMode(ctx context.Context) {
 	// and real-time minute clock updates work instantaneously!
 }
 
+func nextMinuteDelay(now time.Time) time.Duration {
+	next := now.Truncate(time.Minute).Add(time.Minute).Add(250 * time.Millisecond)
+	d := time.Until(next)
+	if d < 500*time.Millisecond {
+		d = time.Minute
+	}
+	return d
+}
+
 func (a *App) Run(ctx context.Context) error {
 	// Initial paint with cached data so screen is instant on boot
 	a.RenderForceFull()
@@ -1728,9 +1743,9 @@ func (a *App) Run(ctx context.Context) error {
 	// Immediate initial Wi-Fi sync (wait briefly for Kindle wifid + DNS ready after standalone boot)
 	go func() {
 		if !a.simMode && !a.sys.Network.AirplaneMode() {
-			_ = a.sys.Network.EnsureConnected(15 * time.Second)
+			_ = a.sys.Network.EnsureConnected(20 * time.Second)
 		}
-		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
 		a.RefreshData(rctx)
 		if a.wrClient.Session().LoggedIn() {
@@ -1739,8 +1754,14 @@ func (a *App) Run(ctx context.Context) error {
 		a.renderPassive(hal.RefreshGray)
 	}()
 
-	clockTick := time.NewTicker(30 * time.Second)
-	defer clockTick.Stop()
+	// Exact minute-boundary timer so BOTH lock screen (PageCover) and active pages
+	// flip HH:MM right on the :00 second of every minute with zero lag and zero flash!
+	minuteTimer := time.NewTimer(nextMinuteDelay(time.Now().In(a.loc)))
+	defer minuteTimer.Stop()
+
+	// Lightweight 15s housekeeping ticker for auto-lock timeout & periodic background sync
+	houseTick := time.NewTicker(15 * time.Second)
+	defer houseTick.Stop()
 
 	lastSync := time.Now()
 	lastMin := time.Now().In(a.loc).Minute()
@@ -1752,7 +1773,27 @@ func (a *App) Run(ctx context.Context) error {
 			return nil
 		case ev := <-a.sys.Input.Events():
 			a.HandleEvent(ctx, ev)
-		case <-clockTick.C:
+		case <-minuteTimer.C:
+			now := time.Now().In(a.loc)
+			minuteTimer.Reset(nextMinuteDelay(now))
+			if now.Minute() != lastMin {
+				lastMin = now.Minute()
+				a.mu.Lock()
+				curPage := a.page
+				dark := a.darkMode
+				skipClock := curPage == ui.PageReader || a.shutdownCoverArt
+				a.mu.Unlock()
+				if !skipClock {
+					// On lock-screen cover, refresh silently every minute; use crisp GC16_FAST once per hour
+					// (in light mode only) so moving watch hands never accumulate micro-ghosting overnight.
+					mode := hal.RefreshFast
+					if curPage == ui.PageCover && now.Minute() == 0 && !dark {
+						mode = hal.RefreshGray
+					}
+					a.renderPassive(mode)
+				}
+			}
+		case <-houseTick.C:
 			now := time.Now().In(a.loc)
 			a.mu.Lock()
 			refreshDur := time.Duration(a.refreshMin) * time.Minute
@@ -1765,7 +1806,7 @@ func (a *App) Run(ctx context.Context) error {
 			if time.Since(lastSync) >= refreshDur && !a.sys.Network.AirplaneMode() {
 				lastSync = time.Now()
 				go func() {
-					rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+					rctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 					defer cancel()
 					a.RefreshData(rctx)
 					a.mu.Lock()
@@ -1788,10 +1829,10 @@ func (a *App) Run(ctx context.Context) error {
 				continue
 			}
 
-			// Silent minute-tick clock update (keeps Cover & Dashboard clock accurate every minute
-			// WITHOUT ever triggering periodic full-screen flashing or interrupting reading!)
+			// Safety net in case system clock jumped (e.g. NTP sync right after Wi-Fi connects on boot)
 			if now.Minute() != lastMin {
 				lastMin = now.Minute()
+				minuteTimer.Reset(nextMinuteDelay(now))
 				a.mu.Lock()
 				skipClock := a.page == ui.PageReader || a.shutdownCoverArt
 				a.mu.Unlock()

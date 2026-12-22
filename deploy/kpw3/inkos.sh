@@ -45,7 +45,7 @@ echo $$ > "${PID_FILE}"
 
 restore_stock() {
     echo "[InkOS] Restoring stock Amazon UI framework..." >> "${LOG_FILE}"
-    lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null || true
+    lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 2>/dev/null || true
     initctl emit inkos_start_stock_ui 2>/dev/null || true
     start lab126_gui 2>/dev/null || true
     start framework 2>/dev/null || true
@@ -54,10 +54,12 @@ restore_stock() {
 
 prepare_standalone_env() {
     echo "[InkOS] Preparing standalone environment (standalone=${STANDALONE_MODE})..." >> "${LOG_FILE}"
-    lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null || true
+    lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 2>/dev/null || true
     # Keep USB transfer & Wi-Fi hardware daemons available even without Amazon UI
     start volumd 2>/dev/null || true
     start wifid 2>/dev/null || true
+    lipc-set-prop -i com.lab126.cmd wirelessEnable 1 2>/dev/null || true
+    lipc-set-prop -i com.lab126.wifid enable 1 2>/dev/null || true
     # Proactively open LAN Web Config Portal port (8088) in Kindle's DROP-default iptables
     iptables -D INPUT -p tcp --dport 8088 -j ACCEPT 2>/dev/null || true
     iptables -I INPUT 1 -p tcp --dport 8088 -j ACCEPT 2>/dev/null || true
