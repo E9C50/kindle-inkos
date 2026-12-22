@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "name": "KindleInkOS 固件系统",
+      "priority": 1,
+      "items": [
+        {
+          "name": "启动 InkOS 接管模式（停用亚马逊框架）",
+          "priority": 1,
+          "action": "/mnt/us/inkos/inkos.sh &",
+          "exitmenu": true
+        },
+        {
+          "name": "启用开机自动进入 InkOS（含15秒安全窗）",
+          "priority": 2,
+          "action": "/mnt/us/inkos/toggle_autostart.sh enable",
+          "exitmenu": false
+        },
+        {
+          "name": "关闭开机自动进入 InkOS",
+          "priority": 3,
+          "action": "/mnt/us/inkos/toggle_autostart.sh disable",
+          "exitmenu": false
+        },
+        {
+          "name": "恢复亚马逊原厂界面",
+          "priority": 4,
+          "action": "start lab126_gui; start framework",
+          "exitmenu": true
+        }
+      ]
+    }
+  ]
+}

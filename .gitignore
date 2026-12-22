@@ -1,0 +1,21 @@
+# Build outputs & binaries
+dist/
+*.exe
+inkos-arm
+
+# Third-party jailbreak / KOReader downloads & device backups
+staging/
+
+# Runtime cache & local secrets/credentials
+cache/
+config.json
+
+# User custom cover images & copied fonts
+covers/*
+!covers/.gitkeep
+fonts/*
+!fonts/.gitkeep
+
+# OS files
+.DS_Store
+Thumbs.db

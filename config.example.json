@@ -1,0 +1,132 @@
+{
+  "device": {
+    "name": "Kindle Paperwhite 3",
+    "width": 1072,
+    "height": 1448,
+    "timezone": "Asia/Shanghai",
+    "full_refresh_every": 8,
+    "refresh_interval_min": 15,
+    "idle_to_cover_sec": 180,
+    "deep_sleep_enabled": true,
+    "wifi_power_save": true,
+    "frontlight_default": 0,
+    "koreader_script": "/mnt/us/koreader/koreader.sh",
+    "font_paths": [
+      "./fonts/NotoSansSC-Regular.ttf",
+      "./fonts/Deng.ttf",
+      "/mnt/us/inkos/fonts/font.ttf",
+      "/usr/java/lib/fonts/STHeitiMedium.ttf",
+      "/usr/java/lib/fonts/STSongMedium.ttf",
+      "/usr/java/lib/fonts/DroidSansFallback.ttf",
+      "C:/Windows/Fonts/Deng.ttf",
+      "C:/Windows/Fonts/simhei.ttf"
+    ],
+    "bold_font_paths": [
+      "./fonts/NotoSansSC-Bold.ttf",
+      "./fonts/Dengb.ttf",
+      "/mnt/us/inkos/fonts/font-bold.ttf",
+      "/usr/java/lib/fonts/STHeitiMedium.ttf",
+      "C:/Windows/Fonts/Dengb.ttf",
+      "C:/Windows/Fonts/simhei.ttf"
+    ],
+    "mono_font_paths": [
+      "./fonts/CascadiaMono.ttf",
+      "/mnt/us/inkos/fonts/mono.ttf",
+      "C:/Windows/Fonts/CascadiaMono.ttf",
+      "C:/Windows/Fonts/consola.ttf"
+    ]
+  },
+  "network": {
+    "timeout_sec": 12,
+    "proxy_url": "",
+    "cache_dir": "./cache"
+  },
+  "hub": {
+    "mode": "hybrid",
+    "base_url": "",
+    "bearer_token": "",
+    "bundle_path": "/api/bundle",
+    "provide_servers": true,
+    "provide_quotas": true,
+    "provide_calendar": true
+  },
+  "portal": {
+    "port": 8088
+  },
+  "weather": {
+    "enabled": true,
+    "provider": "open-meteo",
+    "city": "上海",
+    "latitude": 31.2304,
+    "longitude": 121.4737,
+    "qweather_host": "",
+    "qweather_key": "",
+    "qweather_location": ""
+  },
+  "calendar": {
+    "enabled": true,
+    "ics_urls": [],
+    "ics_auth_user": "",
+    "ics_auth_pass": "",
+    "local_events_file": "./events.sample.json",
+    "max_days_ahead": 14
+  },
+  "quotas": {
+    "deepseek": {
+      "enabled": true,
+      "mode": "deepseek_api",
+      "label": "DeepSeek",
+      "api_url": "https://api.deepseek.com/user/balance",
+      "api_key": "",
+      "budget_cny": 100.0
+    },
+    "codex": {
+      "enabled": true,
+      "mode": "codex_wham",
+      "label": "Codex",
+      "api_url": "https://chatgpt.com/backend-api/wham/usage",
+      "bearer_token": "",
+      "account_id": "",
+      "monthly_budget_usd": 20.0
+    },
+    "antigravity": {
+      "enabled": true,
+      "mode": "json_url",
+      "label": "Antigravity",
+      "api_url": "",
+      "bearer_token": "",
+      "ssh_server_index": 0,
+      "ssh_command": "agy usage --json"
+    },
+    "extra": []
+  },
+  "servers": [
+    {
+      "name": "主服务器 (示例)",
+      "protocol": "ssh",
+      "ssh_host": "",
+      "ssh_port": 22,
+      "ssh_user": "root",
+      "ssh_password": "",
+      "ssh_disk_path": "/",
+      "host_hint": "可在设置中配置 SSH 直连或聚合服务器"
+    },
+    {
+      "name": "香港节点 (示例)",
+      "protocol": "ssh",
+      "ssh_host": "",
+      "ssh_port": 22,
+      "ssh_user": "root",
+      "ssh_password": "",
+      "ssh_disk_path": "/",
+      "host_hint": "可在设置中配置 SSH 直连或聚合服务器"
+    }
+  ],
+  "cover": {
+    "dir": "./covers",
+    "rotate_mode": "daily",
+    "overlay": "minimal",
+    "dither": true,
+    "quote": "少即是多 · 专注当下"
+  }
+}

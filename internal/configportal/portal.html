@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>KindleInkOS · 服务器与数据源配置中心</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#ffffff; --ink:#14171a; --muted:#636b75; --border:#dde1e6; --accent:#111111; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); padding:20px 16px 80px; }
+  .wrap { max-width:860px; margin:0 auto; display:flex; flex-direction:column; gap:18px; }
+  header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+  h1 { margin:0; font-size:22px; }
+  .sub { font-size:13px; color:var(--muted); margin-top:4px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:18px 20px; box-shadow:0 2px 8px rgba(0,0,0,.03); }
+  .card h2 { margin:0 0 12px; font-size:16px; display:flex; justify-content:space-between; align-items:center; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:640px) { .grid { grid-template-columns:1fr; } }
+  .full { grid-column:1 / -1; }
+  label { display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:4px; }
+  input, select, textarea {
+    width:100%; padding:9px 11px; border:1px solid #cfd5dc; border-radius:8px; font-size:13px;
+    font-family:inherit; background:#fff; color:var(--ink);
+  }
+  textarea { min-height:70px; font-family:Consolas, monospace; }
+  .row-checks { display:flex; gap:18px; flex-wrap:wrap; margin-top:6px; align-items:center; }
+  .row-checks label { display:flex; align-items:center; gap:6px; color:var(--ink); font-weight:500; cursor:pointer; }
+  .row-checks input { width:auto; }
+  .btn { padding:9px 15px; border-radius:9px; border:1px solid var(--border); background:#fff; color:var(--ink); font-size:13px; font-weight:600; cursor:pointer; }
+  .btn:hover { background:#f0f2f5; }
+  .btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .btn.primary:hover { background:#333; }
+  .btn.danger { color:#b91c1c; border-color:#fecaca; }
+  .srv-item { border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:12px; background:#fafbfc; }
+  .srv-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; }
+  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#111; color:#fff; padding:11px 22px; border-radius:999px; font-size:13px; display:none; z-index:99; box-shadow:0 8px 24px rgba(0,0,0,.25); }
+  .hint { font-size:12px; color:var(--muted); line-height:1.55; background:#f7f8fa; border-radius:8px; padding:10px 12px; margin-top:8px; }
+  .pill { font-size:11px; background:#eceff3; color:#333; padding:3px 9px; border-radius:999px; font-weight:600; }
+  .cover-list { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .cover-chip { display:flex; align-items:center; gap:8px; background:#f1f3f5; padding:6px 10px; border-radius:8px; font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>KindleInkOS 配置中心</h1>
+      <div class="sub">运行在 Kindle 本机 Wi-Fi 内 · 零第三方中转 · 保存后即时热加载</div>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <a href="/" class="btn" style="text-decoration:none;">返回模拟器</a>
+      <button class="btn primary" onclick="saveAll()">保存并立即刷新 Kindle</button>
+    </div>
+  </header>
+
+  <div class="card">
+    <h2>1. 数据获取模式 &amp; 统一聚合服务器 <span class="pill">监控 · AI额度 · 日程</span></h2>
+    <div class="grid">
+      <div>
+        <label>数据获取模式</label>
+        <select id="hub_mode">
+          <option value="direct">纯 Kindle 直连模式（SSH 直连服务器 + 官方 API + ICS，零第三方服务）</option>
+          <option value="hub">统一服务器模式（由你配置的服务器统一提供监控/额度/日程）</option>
+          <option value="hybrid">混合模式（优先直连，未配置项自动由聚合服务器补充）</option>
+        </select>
+      </div>
+      <div>
+        <label>统一服务器地址（Base URL，可选）</label>
+        <input id="hub_url" placeholder="例如 https://my-server.com:9109" />
+      </div>
+      <div>
+        <label>Bearer Token（可选）</label>
+        <input id="hub_token" type="password" placeholder="服务器鉴权令牌" />
+      </div>
+      <div>
+        <label>聚合接口路径（默认 /api/bundle）</label>
+        <input id="hub_path" placeholder="/api/bundle" />
+      </div>
+      <div class="full">
+        <label>该服务器负责提供的数据项</label>
+        <div class="row-checks">
+          <label><input type="checkbox" id="hub_srv" /> 服务器性能监控</label>
+          <label><input type="checkbox" id="hub_quota" /> AI 额度余额（DeepSeek / Codex / Antigravity）</label>
+          <label><input type="checkbox" id="hub_cal" /> 日程日历事件</label>
+          <button class="btn" style="margin-left:auto;" onclick="testHub()">测试聚合服务器连接</button>
+        </div>
+      </div>
+    </div>
+    <div class="hint">
+      <b>两种用法任选：</b><br/>
+      • <b>零第三方纯直连：</b>选「纯 Kindle 直连模式」，下方服务器选 <code>SSH 直连</code>（服务器无需装任何监控软件），DeepSeek/Codex 填官方凭据，日程填 .ics 链接。<br/>
+      • <b>自建服务器统一托管：</b>在你的 Linux 服务器运行自带的 <code>server-probe</code>，在此填入地址，即可一站式提供服务器监控、AI 额度与日程。
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. 服务器监控节点（支持 SSH 零安装直连） <button class="btn" onclick="addServer()">+ 添加服务器</button></h2>
+    <div id="servers_list"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. AI 额度直连配置 <span class="pill">DeepSeek · Codex · Antigravity</span></h2>
+    <div class="grid">
+      <div class="full"><b>DeepSeek（官方直连余额 API）</b></div>
+      <div>
+        <label>DeepSeek API Key</label>
+        <input id="ds_key" type="password" placeholder="sk-..." />
+      </div>
+      <div>
+        <label>余额进度条满额参考 (CNY)</label>
+        <input id="ds_budget" type="number" step="1" />
+      </div>
+
+      <div class="full" style="margin-top:8px;"><b>Codex（5小时总额度 + 周总额度）</b></div>
+      <div>
+        <label>获取方式</label>
+        <select id="cx_mode">
+          <option value="codex_wham">官方直连 (ChatGPT/Codex OAuth Access Token)</option>
+          <option value="openai_costs">OpenAI Org Admin API Key (月度费用)</option>
+          <option value="json_url">自定义 JSON URL</option>
+        </select>
+      </div>
+      <div>
+        <label>Access Token / API Key</label>
+        <input id="cx_token" type="password" placeholder="~/.codex/auth.json 中的 access_token 或 API Key" />
+      </div>
+      <div>
+        <label>接口 URL（默认 chatgpt.com/backend-api/wham/usage）</label>
+        <input id="cx_url" placeholder="https://chatgpt.com/backend-api/wham/usage" />
+      </div>
+      <div>
+        <label>ChatGPT Account ID（可选，多工作区时填写）</label>
+        <input id="cx_acc" placeholder="org-... 或 account_id" />
+      </div>
+
+      <div class="full" style="margin-top:8px;"><b>Antigravity（Gemini 统一额度 + 第三方模型额度）</b></div>
+      <div>
+        <label>获取方式</label>
+        <select id="ag_mode">
+          <option value="ssh_agy">通过我的 Linux 服务器 SSH 执行 agy usage --json（零第三方）</option>
+          <option value="json_url">自定义标准 JSON URL / 聚合服务器</option>
+        </select>
+      </div>
+      <div>
+        <label>标准 JSON URL（模式为 json_url 时生效）</label>
+        <input id="ag_url" placeholder="https://my-server.com:9109/quotas/antigravity.json" />
+      </div>
+      <div>
+        <label>SSH 服务器序号（0 = 第 1 台服务器，ssh_agy 时生效）</label>
+        <input id="ag_ssh_idx" type="number" min="0" value="0" />
+      </div>
+      <div>
+        <label>远程命令（默认 agy usage --json）</label>
+        <input id="ag_ssh_cmd" placeholder="agy usage --json" />
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>4. 日程日历、天气与网络代理</h2>
+    <div class="grid">
+      <div>
+        <label>城市名称</label>
+        <input id="w_city" />
+      </div>
+      <div>
+        <label>天气源</label>
+        <select id="w_provider">
+          <option value="open-meteo">Open-Meteo（全球免费免 Key）</option>
+          <option value="qweather">和风天气 QWeather</option>
+        </select>
+      </div>
+      <div>
+        <label>纬度 Latitude</label>
+        <input id="w_lat" type="number" step="0.0001" />
+      </div>
+      <div>
+        <label>经度 Longitude</label>
+        <input id="w_lon" type="number" step="0.0001" />
+      </div>
+      <div class="full">
+        <label>.ics 日历订阅链接（每行一条，支持 iCloud / Google / 飞书 / 钉钉 / CalDAV）</label>
+        <textarea id="cal_urls" placeholder="https://pXX-caldav.icloud.com/..."></textarea>
+      </div>
+      <div>
+        <label>日历 Basic Auth 用户名（可选）</label>
+        <input id="cal_user" />
+      </div>
+      <div>
+        <label>日历 Basic Auth 密码（可选）</label>
+        <input id="cal_pass" type="password" />
+      </div>
+      <div class="full">
+        <label>可选 HTTP / SOCKS5 代理（国内直连海外接口时填写，例如 http://192.168.1.2:7890）</label>
+        <input id="net_proxy" placeholder="留空表示直连" />
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>5. 自定义省电封面背景（支持手机直接上传图片）</h2>
+    <div class="grid">
+      <div>
+        <label>封面轮播策略</label>
+        <select id="cov_rot">
+          <option value="daily">按天自动轮播</option>
+          <option value="hourly">按小时轮播</option>
+          <option value="manual">手动切换</option>
+        </select>
+      </div>
+      <div>
+        <label>省电封面信息角标</label>
+        <select id="cov_ov">
+          <option value="minimal">极简底部时钟卡片</option>
+          <option value="statusbar">仅顶部状态栏</option>
+          <option value="none">纯图无遮挡</option>
+        </select>
+      </div>
+      <div class="full">
+        <label>自定义封面语录</label>
+        <input id="cov_quote" />
+      </div>
+      <div class="full">
+        <label>上传自定义封面图（.png / .jpg，Kindle 自动裁剪并做 16 阶抖动）</label>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <input type="file" id="cov_file" accept=".png,.jpg,.jpeg" />
+          <button class="btn" onclick="uploadCover()">上传图片</button>
+        </div>
+        <div class="cover-list" id="cover_list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div style="display:flex;justify-content:flex-end;gap:10px;">
+    <button class="btn primary" style="padding:12px 26px;font-size:15px;" onclick="saveAll()">保存全部配置并立即刷新 Kindle</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let cfg = null;
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => el.style.display = 'none', 3200);
+}
+
+async function loadAll() {
+  const res = await fetch('/api/config');
+  cfg = await res.json();
+  document.getElementById('hub_mode').value = cfg.hub.mode || 'hybrid';
+  document.getElementById('hub_url').value = cfg.hub.base_url || '';
+  document.getElementById('hub_token').value = cfg.hub.bearer_token || '';
+  document.getElementById('hub_path').value = cfg.hub.bundle_path || '/api/bundle';
+  document.getElementById('hub_srv').checked = !!cfg.hub.provide_servers;
+  document.getElementById('hub_quota').checked = !!cfg.hub.provide_quotas;
+  document.getElementById('hub_cal').checked = !!cfg.hub.provide_calendar;
+
+  document.getElementById('ds_key').value = cfg.quotas.deepseek.api_key || '';
+  document.getElementById('ds_budget').value = cfg.quotas.deepseek.budget_cny || 100;
+
+  document.getElementById('cx_mode').value = cfg.quotas.codex.mode || 'codex_wham';
+  document.getElementById('cx_token').value = cfg.quotas.codex.bearer_token || cfg.quotas.codex.api_key || '';
+  document.getElementById('cx_url').value = cfg.quotas.codex.api_url || '';
+  document.getElementById('cx_acc').value = cfg.quotas.codex.account_id || '';
+
+  document.getElementById('ag_mode').value = cfg.quotas.antigravity.mode || 'json_url';
+  document.getElementById('ag_url').value = cfg.quotas.antigravity.api_url || '';
+  document.getElementById('ag_ssh_idx').value = cfg.quotas.antigravity.ssh_server_index || 0;
+  document.getElementById('ag_ssh_cmd').value = cfg.quotas.antigravity.ssh_command || 'agy usage --json';
+
+  document.getElementById('w_city').value = cfg.weather.city || '';
+  document.getElementById('w_provider').value = cfg.weather.provider || 'open-meteo';
+  document.getElementById('w_lat').value = cfg.weather.latitude || 0;
+  document.getElementById('w_lon').value = cfg.weather.longitude || 0;
+  document.getElementById('cal_urls').value = (cfg.calendar.ics_urls || []).join('\n');
+  document.getElementById('cal_user').value = cfg.calendar.ics_auth_user || '';
+  document.getElementById('cal_pass').value = cfg.calendar.ics_auth_pass || '';
+  document.getElementById('net_proxy').value = cfg.network.proxy_url || '';
+
+  document.getElementById('cov_rot').value = cfg.cover.rotate_mode || 'daily';
+  document.getElementById('cov_ov').value = cfg.cover.overlay || 'minimal';
+  document.getElementById('cov_quote').value = cfg.cover.quote || '';
+
+  renderServers();
+  loadCovers();
+}
+
+function renderServers() {
+  const box = document.getElementById('servers_list');
+  box.innerHTML = '';
+  (cfg.servers || []).forEach((sv, idx) => {
+    const isSSH = (sv.protocol || 'ssh') === 'ssh';
+    const div = document.createElement('div');
+    div.className = 'srv-item';
+    div.innerHTML = `
+      <div class="srv-head">
+        <b>服务器 #${idx}</b>
+        <div style="display:flex;gap:8px;">
+          ${isSSH ? `<button class="btn" onclick="testSSH(${idx})">测试 SSH 直连</button>` : ''}
+          <button class="btn danger" onclick="removeServer(${idx})">删除</button>
+        </div>
+      </div>
+      <div class="grid">
+        <div><label>显示名称</label><input value="${esc(sv.name)}" onchange="cfg.servers[${idx}].name=this.value" /></div>
+        <div><label>协议</label>
+          <select onchange="cfg.servers[${idx}].protocol=this.value;renderServers()">
+            <option value="ssh" ${sv.protocol==='ssh'?'selected':''}>SSH 直连（零安装，推荐）</option>
+            <option value="inkos_json" ${sv.protocol==='inkos_json'?'selected':''}>HTTP JSON (server-probe)</option>
+            <option value="nezha" ${sv.protocol==='nezha'?'selected':''}>哪吒监控 API</option>
+          </select>
+        </div>
+        ${isSSH ? `
+          <div><label>SSH 主机 IP / 域名</label><input value="${esc(sv.ssh_host)}" placeholder="1.2.3.4" onchange="cfg.servers[${idx}].ssh_host=this.value" /></div>
+          <div><label>SSH 端口</label><input type="number" value="${sv.ssh_port||22}" onchange="cfg.servers[${idx}].ssh_port=Number(this.value)" /></div>
+          <div><label>用户名</label><input value="${esc(sv.ssh_user||'root')}" onchange="cfg.servers[${idx}].ssh_user=this.value" /></div>
+          <div><label>密码（如用私钥可留空）</label><input type="password" value="${esc(sv.ssh_password)}" onchange="cfg.servers[${idx}].ssh_password=this.value" /></div>
+          <div class="full"><label>SSH 私钥路径或 PEM 内容（可选）</label><textarea placeholder="/mnt/us/inkos/id_ed25519 或粘贴私钥 PEM" onchange="cfg.servers[${idx}].ssh_private_key=this.value">${esc(sv.ssh_private_key)}</textarea></div>
+        ` : `
+          <div><label>监控 URL</label><input value="${esc(sv.url)}" placeholder="https://host:9109/metrics.json" onchange="cfg.servers[${idx}].url=this.value" /></div>
+          <div><label>Bearer Token（可选）</label><input type="password" value="${esc(sv.bearer_token)}" onchange="cfg.servers[${idx}].bearer_token=this.value" /></div>
+        `}
+      </div>
+    `;
+    box.appendChild(div);
+  });
+}
+
+function esc(s) { return (s || '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+
+function addServer() {
+  cfg.servers = cfg.servers || [];
+  cfg.servers.push({ name: '新服务器', protocol: 'ssh', ssh_port: 22, ssh_user: 'root', ssh_disk_path: '/' });
+  renderServers();
+}
+function removeServer(idx) { cfg.servers.splice(idx, 1); renderServers(); }
+
+async function testSSH(idx) {
+  toast('正在通过 SSH 直连测试...');
+  const res = await fetch('/api/test/ssh', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(cfg.servers[idx])
+  });
+  const m = await res.json();
+  if (m.status === 'online') {
+    toast('SSH 连接成功! CPU ' + m.cpu_pct.toFixed(1) + '% · 内存 ' + m.mem_used_gb.toFixed(1) + '/' + m.mem_total_gb.toFixed(0) + 'GB');
+  } else {
+    toast('SSH 连接失败: ' + (m.err || m.status));
+  }
+}
+
+async function testHub() {
+  const payload = {
+    mode: document.getElementById('hub_mode').value,
+    base_url: document.getElementById('hub_url').value.trim(),
+    bearer_token: document.getElementById('hub_token').value.trim(),
+    bundle_path: document.getElementById('hub_path').value.trim() || '/api/bundle'
+  };
+  toast('正在测试聚合服务器...');
+  const res = await fetch('/api/test/hub', {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
+  });
+  const r = await res.json();
+  if (r.ok) {
+    toast(`连接成功! 获取到 ${r.servers} 台服务器 · ${r.quotas} 项额度 · ${r.events} 条日程`);
+  } else {
+    toast('连接失败: ' + (r.error || '未知错误'));
+  }
+}
+
+async function saveAll() {
+  cfg.hub.mode = document.getElementById('hub_mode').value;
+  cfg.hub.base_url = document.getElementById('hub_url').value.trim();
+  cfg.hub.bearer_token = document.getElementById('hub_token').value.trim();
+  cfg.hub.bundle_path = document.getElementById('hub_path').value.trim() || '/api/bundle';
+  cfg.hub.provide_servers = document.getElementById('hub_srv').checked;
+  cfg.hub.provide_quotas = document.getElementById('hub_quota').checked;
+  cfg.hub.provide_calendar = document.getElementById('hub_cal').checked;
+
+  cfg.quotas.deepseek.api_key = document.getElementById('ds_key').value.trim();
+  cfg.quotas.deepseek.budget_cny = Number(document.getElementById('ds_budget').value) || 100;
+
+  cfg.quotas.codex.mode = document.getElementById('cx_mode').value;
+  const cxTok = document.getElementById('cx_token').value.trim();
+  cfg.quotas.codex.bearer_token = cxTok;
+  cfg.quotas.codex.api_key = cxTok;
+  cfg.quotas.codex.api_url = document.getElementById('cx_url').value.trim();
+  cfg.quotas.codex.account_id = document.getElementById('cx_acc').value.trim();
+
+  cfg.quotas.antigravity.mode = document.getElementById('ag_mode').value;
+  cfg.quotas.antigravity.api_url = document.getElementById('ag_url').value.trim();
+  cfg.quotas.antigravity.ssh_server_index = Number(document.getElementById('ag_ssh_idx').value) || 0;
+  cfg.quotas.antigravity.ssh_command = document.getElementById('ag_ssh_cmd').value.trim() || 'agy usage --json';
+
+  cfg.weather.city = document.getElementById('w_city').value.trim();
+  cfg.weather.provider = document.getElementById('w_provider').value;
+  cfg.weather.latitude = Number(document.getElementById('w_lat').value) || 0;
+  cfg.weather.longitude = Number(document.getElementById('w_lon').value) || 0;
+  cfg.calendar.ics_urls = document.getElementById('cal_urls').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  cfg.calendar.ics_auth_user = document.getElementById('cal_user').value.trim();
+  cfg.calendar.ics_auth_pass = document.getElementById('cal_pass').value.trim();
+  cfg.network.proxy_url = document.getElementById('net_proxy').value.trim();
+
+  cfg.cover.rotate_mode = document.getElementById('cov_rot').value;
+  cfg.cover.overlay = document.getElementById('cov_ov').value;
+  cfg.cover.quote = document.getElementById('cov_quote').value.trim();
+
+  const res = await fetch('/api/config', {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(cfg)
+  });
+  if (res.ok) {
+    const r = await res.json();
+    toast(r.message || '保存成功');
+  } else {
+    toast('保存失败: ' + await res.text());
+  }
+}
+
+async function loadCovers() {
+  const res = await fetch('/api/covers');
+  const d = await res.json();
+  const list = document.getElementById('cover_list');
+  list.innerHTML = '';
+  (d.files || []).forEach(name => {
+    const el = document.createElement('div');
+    el.className = 'cover-chip';
+    el.innerHTML = `<span>${esc(name)}</span><button class="btn danger" style="padding:2px 8px;font-size:11px;" onclick="delCover('${esc(name)}')">删除</button>`;
+    list.appendChild(el);
+  });
+  if (!d.files || d.files.length === 0) {
+    list.innerHTML = '<span class="sub">当前使用 3 套内置精绘时钟封面（上传图片后自动轮播）</span>';
+  }
+}
+
+async function uploadCover() {
+  const inp = document.getElementById('cov_file');
+  if (!inp.files || !inp.files[0]) { toast('请先选择一张 .png 或 .jpg 图片'); return; }
+  const fd = new FormData();
+  fd.append('file', inp.files[0]);
+  const res = await fetch('/api/covers', { method: 'POST', body: fd });
+  if (res.ok) { toast('封面上传成功！'); inp.value = ''; loadCovers(); }
+  else { toast('上传失败: ' + await res.text()); }
+}
+
+async function delCover(name) {
+  await fetch('/api/covers?name=' + encodeURIComponent(name), { method: 'DELETE' });
+  toast('已删除 ' + name);
+  loadCovers();
+}
+
+loadAll();
+</script>
+</body>
+</html>

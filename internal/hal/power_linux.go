@@ -1,0 +1,263 @@
+//go:build linux
+
+package hal
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type KindlePower struct {
+	frontlightPath string
+	frontlightVal  int
+}
+
+func NewKindlePower(defaultFL int) *KindlePower {
+	candidates := []string{
+		"/sys/class/backlight/max77696-bl/brightness",
+		"/sys/devices/system/fl_tps6116x/fl_tps6116x0/fl_intensity",
+		"/sys/class/backlight/mxc_msp430.0/brightness",
+	}
+	flPath := ""
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			flPath = p
+			break
+		}
+	}
+	kp := &KindlePower{frontlightPath: flPath, frontlightVal: defaultFL}
+	_ = kp.SetFrontlight(defaultFL)
+	return kp
+}
+
+func (p *KindlePower) Battery() BatteryStatus {
+	st := BatteryStatus{Percent: -1}
+
+	capPaths := []string{
+		"/sys/devices/system/wario_battery/wario_battery0/battery_capacity",
+		"/sys/class/power_supply/max77696-battery/capacity",
+		"/sys/class/power_supply/battery/capacity",
+	}
+	for _, path := range capPaths {
+		if b, err := os.ReadFile(path); err == nil {
+			s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(string(b)), "%"))
+			if v, err := strconv.Atoi(s); err == nil {
+				st.Percent = v
+				break
+			}
+		}
+	}
+	if st.Percent < 0 {
+		if out, err := exec.Command("gasgauge-info", "-s").Output(); err == nil {
+			s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(string(out)), "%"))
+			if v, err := strconv.Atoi(s); err == nil {
+				st.Percent = v
+			}
+		}
+	}
+
+	chgPaths := []string{
+		"/sys/devices/system/wario_battery/wario_battery0/battery_charging",
+		"/sys/class/power_supply/max77696-battery/status",
+		"/sys/class/power_supply/battery/status",
+	}
+	for _, path := range chgPaths {
+		if b, err := os.ReadFile(path); err == nil {
+			s := strings.ToLower(strings.TrimSpace(string(b)))
+			if s == "1" || strings.Contains(s, "charging") && !strings.Contains(s, "discharging") {
+				st.Charging = true
+			}
+			break
+		}
+	}
+	return st
+}
+
+func (p *KindlePower) Frontlight() int {
+	if p.frontlightPath != "" {
+		if b, err := os.ReadFile(p.frontlightPath); err == nil {
+			if v, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+				p.frontlightVal = v
+			}
+		}
+	}
+	return p.frontlightVal
+}
+
+func (p *KindlePower) SetFrontlight(level int) error {
+	if level < 0 {
+		level = 0
+	}
+	if level > 24 {
+		level = 24
+	}
+	p.frontlightVal = level
+	if p.frontlightPath == "" {
+		return nil
+	}
+	return os.WriteFile(p.frontlightPath, []byte(strconv.Itoa(level)+"\n"), 0644)
+}
+
+func (p *KindlePower) SuspendUntil(d time.Duration) error {
+	secs := int64(d.Seconds())
+	if secs < 10 {
+		secs = 10
+	}
+	prevFL := p.Frontlight()
+	_ = p.SetFrontlight(0)
+
+	// Prefer rtc1 on KPW3 (wario), fallback to rtc0
+	rtcPaths := []string{"/sys/class/rtc/rtc1/wakealarm", "/sys/class/rtc/rtc0/wakealarm"}
+	wakeSet := false
+	for _, rtcPath := range rtcPaths {
+		if _, err := os.Stat(rtcPath); err != nil {
+			continue
+		}
+		_ = os.WriteFile(rtcPath, []byte("0\n"), 0644)
+		wakeEpoch := time.Now().Unix() + secs
+		if err := os.WriteFile(rtcPath, []byte(fmt.Sprintf("%d\n", wakeEpoch)), 0644); err == nil {
+			wakeSet = true
+			break
+		}
+	}
+
+	if wakeSet {
+		// Sync filesystems and suspend to RAM (deep sleep: ~0% CPU drain)
+		_ = exec.Command("sync").Run()
+		if err := os.WriteFile("/sys/power/state", []byte("mem\n"), 0644); err == nil {
+			_ = p.SetFrontlight(prevFL)
+			return nil
+		}
+	}
+
+	// Fallback: rtcwake CLI if available
+	if _, err := exec.LookPath("rtcwake"); err == nil {
+		for _, dev := range []string{"rtc1", "rtc0"} {
+			if err := exec.Command("rtcwake", "-d", dev, "-m", "mem", "-s", strconv.FormatInt(secs, 10)).Run(); err == nil {
+				_ = p.SetFrontlight(prevFL)
+				return nil
+			}
+		}
+	}
+
+	// Fallback if powerd controls suspend or non-root environment
+	time.Sleep(d)
+	_ = p.SetFrontlight(prevFL)
+	return nil
+}
+
+type KindleNetwork struct{}
+
+func NewKindleNetwork() *KindleNetwork { return &KindleNetwork{} }
+
+func (n *KindleNetwork) Status() WiFiStatus {
+	st := WiFiStatus{}
+	ifaces, err := net.Interfaces()
+	if err == nil {
+		for _, iface := range ifaces {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addrs, _ := iface.Addrs()
+			for _, a := range addrs {
+				ipNet, ok := a.(*net.IPNet)
+				if ok && ipNet.IP.To4() != nil {
+					st.Connected = true
+					st.IP = ipNet.IP.String()
+					break
+				}
+			}
+			if st.Connected {
+				break
+			}
+		}
+	}
+	if out, err := exec.Command("iwgetid", "-r").Output(); err == nil {
+		st.SSID = strings.TrimSpace(string(out))
+	}
+	return st
+}
+
+func (n *KindleNetwork) EnsureConnected(timeout time.Duration) error {
+	if n.Status().Connected {
+		return nil
+	}
+	// Wake Kindle Wi-Fi via LIPC
+	_ = exec.Command("lipc-set-prop", "com.lab126.cmd", "wirelessEnable", "1").Run()
+	_ = exec.Command("lipc-set-prop", "com.lab126.wifid", "enable", "1").Run()
+
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if n.Status().Connected {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return fmt.Errorf("wifi connect timeout after %s", timeout)
+}
+
+func (n *KindleNetwork) SetPowerSave(sleep bool) error {
+	if sleep {
+		_ = exec.Command("lipc-set-prop", "com.lab126.wifid", "enable", "0").Run()
+		_ = exec.Command("lipc-set-prop", "com.lab126.cmd", "wirelessEnable", "0").Run()
+	} else {
+		_ = exec.Command("lipc-set-prop", "com.lab126.cmd", "wirelessEnable", "1").Run()
+		_ = exec.Command("lipc-set-prop", "com.lab126.wifid", "enable", "1").Run()
+	}
+	return nil
+}
+
+type KindleLauncher struct {
+	input Input
+}
+
+func NewKindleLauncher(in Input) *KindleLauncher {
+	return &KindleLauncher{input: in}
+}
+
+func (l *KindleLauncher) LaunchKOReader(scriptPath string) error {
+	if scriptPath == "" {
+		scriptPath = "/mnt/us/koreader/koreader.sh"
+	}
+	if _, err := os.Stat(scriptPath); err != nil {
+		return fmt.Errorf("未找到 KOReader 启动脚本: %s", scriptPath)
+	}
+	if l.input != nil {
+		l.input.Pause()
+		defer l.input.Resume()
+	}
+	cmd := exec.Command("/bin/sh", scriptPath, "--asap")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
+func (l *KindleLauncher) RestoreAmazonFramework() error {
+	_ = exec.Command("start", "lab126_gui").Run()
+	_ = exec.Command("start", "framework").Run()
+	os.Exit(0)
+	return nil
+}
+
+func OpenRealSystem(defaultFL int) (*System, error) {
+	disp, err := OpenKindleDisplay("/dev/fb0")
+	if err != nil {
+		return nil, err
+	}
+	in := OpenKindleInput(disp.Width(), disp.Height())
+	pwr := NewKindlePower(defaultFL)
+	netw := NewKindleNetwork()
+	lnch := NewKindleLauncher(in)
+	return &System{
+		Display:  disp,
+		Input:    in,
+		Power:    pwr,
+		Network:  netw,
+		Launcher: lnch,
+	}, nil
+}
