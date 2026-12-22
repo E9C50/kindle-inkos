@@ -29,18 +29,19 @@ type Hooks struct {
 }
 
 type Portal struct {
-	mu      sync.Mutex
-	hooks   Hooks
-	srv     *http.Server
-	running bool
-	port    int
+	mu           sync.Mutex
+	hooks        Hooks
+	srv          *http.Server
+	running      bool
+	port         int
+	agVerifiers  map[string]string
 }
 
 func New(hooks Hooks, port int) *Portal {
 	if port <= 0 {
 		port = 8088
 	}
-	return &Portal{hooks: hooks, port: port}
+	return &Portal{hooks: hooks, port: port, agVerifiers: map[string]string{}}
 }
 
 func (p *Portal) Port() int { return p.port }
@@ -58,6 +59,12 @@ func (p *Portal) Mount(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc("/api/test/ssh", p.handleTestSSH)
 	mux.HandleFunc("/api/test/hub", p.handleTestHub)
 	mux.HandleFunc("/api/covers", p.handleCovers)
+	mux.HandleFunc("/api/oauth/codex/start", p.handleCodexOAuthStart)
+	mux.HandleFunc("/api/oauth/codex/poll", p.handleCodexOAuthPoll)
+	mux.HandleFunc("/api/oauth/antigravity/start", p.handleAntigravityOAuthStart)
+	mux.HandleFunc("/api/oauth/antigravity/exchange", p.handleAntigravityOAuthExchange)
+	mux.HandleFunc("/api/auto-tokens/local", p.handleAutoTokensLocal)
+	mux.HandleFunc("/api/auto-tokens/ssh", p.handleAutoTokensSSH)
 }
 
 // StartStandalone launches the built-in Kindle Wi-Fi Web Config Portal on IPv4 0.0.0.0:port
@@ -264,4 +271,168 @@ func (p *Portal) handleCovers(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (p *Portal) handleCodexOAuthStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	cfg := p.hooks.GetConfig()
+	client := providers.NewHTTPClient(cfg.Network)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	res, err := providers.StartCodexDeviceAuth(ctx, client)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":               true,
+		"device_auth_id":   res.DeviceAuthID,
+		"user_code":        res.UserCode,
+		"verification_url": res.VerificationURL,
+		"interval_sec":     res.IntervalSec,
+	})
+}
+
+func (p *Portal) handleCodexOAuthPoll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		DeviceAuthID string `json:"device_auth_id"`
+		UserCode     string `json:"user_code"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	cfg := p.hooks.GetConfig()
+	client := providers.NewHTTPClient(cfg.Network)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	res, err := providers.PollCodexDeviceAuth(ctx, client, req.DeviceAuthID, req.UserCode)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":            true,
+		"pending":       res.Pending,
+		"access_token":  res.AccessToken,
+		"refresh_token": res.RefreshToken,
+		"account_id":    res.AccountID,
+		"message":       res.Message,
+	})
+}
+
+func (p *Portal) handleAntigravityOAuthStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req)
+	cfg := p.hooks.GetConfig()
+	cid := strings.TrimSpace(req.ClientID)
+	if cid == "" {
+		cid = cfg.Quotas.Antigravity.OAuthClientID
+	}
+	csec := strings.TrimSpace(req.ClientSecret)
+	if csec == "" {
+		csec = cfg.Quotas.Antigravity.OAuthClientSecret
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	st, err := providers.StartAntigravityOAuth(cid, csec)
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	p.mu.Lock()
+	if p.agVerifiers == nil {
+		p.agVerifiers = map[string]string{}
+	}
+	p.agVerifiers[st.SessionID] = st.Verifier
+	p.mu.Unlock()
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":         true,
+		"session_id": st.SessionID,
+		"auth_url":   st.AuthURL,
+	})
+}
+
+func (p *Portal) handleAntigravityOAuthExchange(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		SessionID    string `json:"session_id"`
+		Input        string `json:"input"`
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p.mu.Lock()
+	verifier := p.agVerifiers[req.SessionID]
+	delete(p.agVerifiers, req.SessionID)
+	p.mu.Unlock()
+
+	cfg := p.hooks.GetConfig()
+	cid := strings.TrimSpace(req.ClientID)
+	if cid == "" {
+		cid = cfg.Quotas.Antigravity.OAuthClientID
+	}
+	csec := strings.TrimSpace(req.ClientSecret)
+	if csec == "" {
+		csec = cfg.Quotas.Antigravity.OAuthClientSecret
+	}
+	client := providers.NewHTTPClient(cfg.Network)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	res, err := providers.ExchangeAntigravityCode(ctx, client, cid, csec, req.Input, verifier)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":            true,
+		"access_token":  res.AccessToken,
+		"refresh_token": res.RefreshToken,
+		"project_id":    res.ProjectID,
+		"message":       res.Message,
+	})
+}
+
+func (p *Portal) handleAutoTokensLocal(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(providers.AutoDetectTokensLocal())
+}
+
+func (p *Portal) handleAutoTokensSSH(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var sc config.ServerConfig
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&sc); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	res := providers.AutoDetectTokensViaSSH(ctx, sc)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(res)
 }

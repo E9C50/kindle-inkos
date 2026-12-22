@@ -16,15 +16,15 @@ import (
 	"kindle-inkos/internal/providers"
 )
 
-// High-contrast 16-level E-Ink monochrome palette
+// High-contrast 16-level E-Ink monochrome palette (tuned dark & bold for real 300 PPI Carta displays)
 const (
 	InkBlack uint8 = 0x00
-	InkDark  uint8 = 0x2A
-	InkMid   uint8 = 0x5E
-	InkMuted uint8 = 0x8E
-	InkRule  uint8 = 0xBE
-	InkLight uint8 = 0xDF
-	InkTint  uint8 = 0xF0
+	InkDark  uint8 = 0x10
+	InkMid   uint8 = 0x2E
+	InkMuted uint8 = 0x4A
+	InkRule  uint8 = 0xA8
+	InkLight uint8 = 0xD8
+	InkTint  uint8 = 0xEE
 	InkWhite uint8 = 0xFF
 )
 
@@ -38,6 +38,7 @@ type Canvas struct {
 	Fonts         *FontBook
 	Hits          []HitRegion
 	NoInvertRects []image.Rectangle
+	TextBoldBoost int // 0=normal, 1=e-ink medium ink boost (default), 2=extra bold
 }
 
 func NewCanvas(w, h int, fonts *FontBook) *Canvas {
@@ -46,8 +47,9 @@ func NewCanvas(w, h int, fonts *FontBook) *Canvas {
 		img.Pix[i] = InkWhite
 	}
 	return &Canvas{
-		Img:   img,
-		Fonts: fonts,
+		Img:           img,
+		Fonts:         fonts,
+		TextBoldBoost: 1,
 	}
 }
 
@@ -308,24 +310,46 @@ func (c *Canvas) DrawArc(cx, cy, r, thickness int, startDeg, endDeg float64, v u
 	}
 }
 
-// DrawText draws text with top-left alignment at (x, y), with automatic per-rune CJK fallback.
+// DrawText draws text with top-left alignment at (x, y), with automatic per-rune CJK fallback
+// and subpixel E-Ink ink-weight boosting so strokes stay rich and legible on real 300 PPI Carta screens.
 func (c *Canvas) DrawText(x, y int, text string, style FontStyle, sizePx int, shade uint8) {
 	if text == "" {
 		return
 	}
-	primaryFace := c.Fonts.Face(style, sizePx)
+	effStyle := style
+	if c.TextBoldBoost >= 2 && style == FontRegular {
+		effStyle = FontBold
+	}
+	primaryFace := c.Fonts.Face(effStyle, sizePx)
 	ascent := primaryFace.Metrics().Ascent.Round()
 	dot := fixed.P(x, y+ascent)
 	src := image.NewUniform(color.Gray{Y: shade})
 
-	for _, run := range c.Fonts.SplitRuns(style, text) {
+	for _, run := range c.Fonts.SplitRuns(effStyle, text) {
+		face := c.Fonts.Face(run.style, sizePx)
 		d := &font.Drawer{
 			Dst:  c.Img,
 			Src:  src,
-			Face: c.Fonts.Face(run.style, sizePx),
+			Face: face,
 			Dot:  dot,
 		}
 		d.DrawString(run.text)
+
+		// Subpixel ink-boost pass (0.55px horizontal micro-offset) deepens anti-aliased thin strokes
+		// cleanly on reflective E-Ink without changing line metrics or causing jaggedness.
+		if c.TextBoldBoost >= 1 && sizePx >= 18 {
+			shiftX := fixed.Int26_6(36) // ~0.56 px
+			if c.TextBoldBoost >= 2 {
+				shiftX = fixed.Int26_6(56) // ~0.88 px
+			}
+			d2 := &font.Drawer{
+				Dst:  c.Img,
+				Src:  src,
+				Face: face,
+				Dot:  fixed.Point26_6{X: dot.X + shiftX, Y: dot.Y},
+			}
+			d2.DrawString(run.text)
+		}
 		dot = d.Dot
 	}
 }

@@ -905,7 +905,9 @@ func drawServerConfigPage(c *Canvas, st RenderState) {
 		cxState = st.Config.Quotas.Codex.Mode + " 已配置"
 	}
 	agState := "未配置（示例）"
-	if st.Config.Quotas.Antigravity.Mode == "ssh_agy" && sshCount > 0 {
+	if st.Config.Quotas.Antigravity.Mode == "antigravity_oauth" && (st.Config.Quotas.Antigravity.RefreshToken != "" || st.Config.Quotas.Antigravity.BearerToken != "") {
+		agState = "OAuth 官方直连"
+	} else if st.Config.Quotas.Antigravity.Mode == "ssh_agy" && sshCount > 0 {
 		agState = "SSH agy usage --json"
 	} else if st.Config.Quotas.Antigravity.APIURL != "" {
 		agState = "标准 JSON URL"

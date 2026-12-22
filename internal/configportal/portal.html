@@ -111,35 +111,82 @@
         <input id="ds_budget" type="number" step="1" />
       </div>
 
-      <div class="full" style="margin-top:8px;"><b>Codex（5小时总额度 + 周总额度）</b></div>
+      <div class="full" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <b>Codex（5小时总额度 + 周总额度）</b>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn primary" onclick="startCodexOAuth()">一键获取 Codex 登录码</button>
+          <button class="btn" onclick="autoExtractViaSSH()">从 SSH 自动提取</button>
+          <button class="btn" onclick="autoExtractLocal()">本机自动探测</button>
+          <label class="btn" style="margin:0;cursor:pointer;">导入 auth.json<input type="file" accept=".json" style="display:none;" onchange="importCodexFile(this)" /></label>
+        </div>
+      </div>
+      <div class="full" id="cx_oauth_box" style="display:none;background:#f0f7ff;border:1px solid #93c5fd;border-radius:10px;padding:12px;">
+        <div style="font-size:13px;font-weight:600;margin-bottom:6px;">Codex 官方设备授权登录</div>
+        <div id="cx_oauth_msg" style="font-size:13px;line-height:1.6;"></div>
+      </div>
       <div>
         <label>获取方式</label>
         <select id="cx_mode">
-          <option value="codex_wham">官方直连 (ChatGPT/Codex OAuth Access Token)</option>
+          <option value="codex_wham">官方直连 (ChatGPT/Codex OAuth Token)</option>
           <option value="openai_costs">OpenAI Org Admin API Key (月度费用)</option>
           <option value="json_url">自定义 JSON URL</option>
         </select>
       </div>
       <div>
         <label>Access Token / API Key</label>
-        <input id="cx_token" type="password" placeholder="~/.codex/auth.json 中的 access_token 或 API Key" />
+        <input id="cx_token" type="password" placeholder="点击上方「一键获取」或导入 ~/.codex/auth.json 自动填充" />
       </div>
       <div>
-        <label>接口 URL（默认 chatgpt.com/backend-api/wham/usage）</label>
-        <input id="cx_url" placeholder="https://chatgpt.com/backend-api/wham/usage" />
+        <label>Refresh Token（自动续期，可选）</label>
+        <input id="cx_refresh" type="password" placeholder="自动获取后支持到期无感续期" />
       </div>
       <div>
-        <label>ChatGPT Account ID（可选，多工作区时填写）</label>
+        <label>ChatGPT Account ID（可选，自动识别）</label>
         <input id="cx_acc" placeholder="org-... 或 account_id" />
       </div>
+      <div class="full">
+        <label>接口 URL（默认 https://chatgpt.com/backend-api/wham/usage）</label>
+        <input id="cx_url" placeholder="https://chatgpt.com/backend-api/wham/usage" />
+      </div>
 
-      <div class="full" style="margin-top:8px;"><b>Antigravity（Gemini 统一额度 + 第三方模型额度）</b></div>
+      <div class="full" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <b>Antigravity（Gemini 统一额度 + 第三方模型额度）</b>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn primary" onclick="startAntigravityOAuth()">一键 Google 授权获取 Token</button>
+          <button class="btn" onclick="autoExtractViaSSH()">从 SSH 自动探测 agy</button>
+        </div>
+      </div>
+      <div class="full" id="ag_oauth_box" style="display:none;background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:12px;">
+        <div style="font-size:13px;font-weight:600;margin-bottom:6px;">Antigravity 官方 Google OAuth 授权（无需电脑，手机即可完成）</div>
+        <div id="ag_oauth_step" style="font-size:12px;line-height:1.6;margin-bottom:8px;"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="ag_oauth_input" style="flex:1;min-width:220px;" placeholder="授权后把浏览器地址栏 http://localhost:51121/oauth-callback?code=... 完整粘贴到这里" />
+          <button class="btn primary" onclick="exchangeAntigravityCode()">完成换取 Token</button>
+        </div>
+      </div>
       <div>
         <label>获取方式</label>
         <select id="ag_mode">
-          <option value="ssh_agy">通过我的 Linux 服务器 SSH 执行 agy usage --json（零第三方）</option>
+          <option value="antigravity_oauth">官方 OAuth 直连（Kindle 直接获取实时额度，推荐）</option>
+          <option value="ssh_agy">通过我的 Linux 服务器 SSH 执行 agy usage --json</option>
           <option value="json_url">自定义标准 JSON URL / 聚合服务器</option>
         </select>
+      </div>
+      <div>
+        <label>Google OAuth Client ID（OAuth 模式必填）</label>
+        <input id="ag_cid" placeholder="xxx.apps.googleusercontent.com" />
+      </div>
+      <div>
+        <label>Google OAuth Client Secret（如客户端需要）</label>
+        <input id="ag_csec" type="password" placeholder="GOCSPX-..." />
+      </div>
+      <div>
+        <label>Antigravity OAuth Refresh Token（一键授权自动填）</label>
+        <input id="ag_refresh" type="password" placeholder="通过上方「一键 Google 授权」自动填入" />
+      </div>
+      <div>
+        <label>Google Project ID（授权时自动识别，可留空）</label>
+        <input id="ag_proj" placeholder="自动识别" />
       </div>
       <div>
         <label>标准 JSON URL（模式为 json_url 时生效）</label>
@@ -285,10 +332,15 @@ async function loadAll() {
 
   document.getElementById('cx_mode').value = cfg.quotas.codex.mode || 'codex_wham';
   document.getElementById('cx_token').value = cfg.quotas.codex.bearer_token || cfg.quotas.codex.api_key || '';
+  document.getElementById('cx_refresh').value = cfg.quotas.codex.refresh_token || '';
   document.getElementById('cx_url').value = cfg.quotas.codex.api_url || '';
   document.getElementById('cx_acc').value = cfg.quotas.codex.account_id || '';
 
-  document.getElementById('ag_mode').value = cfg.quotas.antigravity.mode || 'json_url';
+  document.getElementById('ag_mode').value = cfg.quotas.antigravity.mode || 'antigravity_oauth';
+  document.getElementById('ag_cid').value = cfg.quotas.antigravity.oauth_client_id || '';
+  document.getElementById('ag_csec').value = cfg.quotas.antigravity.oauth_client_secret || '';
+  document.getElementById('ag_refresh').value = cfg.quotas.antigravity.refresh_token || '';
+  document.getElementById('ag_proj').value = cfg.quotas.antigravity.project_id || '';
   document.getElementById('ag_url').value = cfg.quotas.antigravity.api_url || '';
   document.getElementById('ag_ssh_idx').value = cfg.quotas.antigravity.ssh_server_index || 0;
   document.getElementById('ag_ssh_cmd').value = cfg.quotas.antigravity.ssh_command || 'agy usage --json';
@@ -413,10 +465,15 @@ async function saveAll() {
   const cxTok = document.getElementById('cx_token').value.trim();
   cfg.quotas.codex.bearer_token = cxTok;
   cfg.quotas.codex.api_key = cxTok;
+  cfg.quotas.codex.refresh_token = document.getElementById('cx_refresh').value.trim();
   cfg.quotas.codex.api_url = document.getElementById('cx_url').value.trim();
   cfg.quotas.codex.account_id = document.getElementById('cx_acc').value.trim();
 
   cfg.quotas.antigravity.mode = document.getElementById('ag_mode').value;
+  cfg.quotas.antigravity.oauth_client_id = document.getElementById('ag_cid').value.trim();
+  cfg.quotas.antigravity.oauth_client_secret = document.getElementById('ag_csec').value.trim();
+  cfg.quotas.antigravity.refresh_token = document.getElementById('ag_refresh').value.trim();
+  cfg.quotas.antigravity.project_id = document.getElementById('ag_proj').value.trim();
   cfg.quotas.antigravity.api_url = document.getElementById('ag_url').value.trim();
   cfg.quotas.antigravity.ssh_server_index = Number(document.getElementById('ag_ssh_idx').value) || 0;
   cfg.quotas.antigravity.ssh_command = document.getElementById('ag_ssh_cmd').value.trim() || 'agy usage --json';
@@ -480,6 +537,161 @@ async function delCover(name) {
   await fetch('/api/covers?name=' + encodeURIComponent(name), { method: 'DELETE' });
   toast('已删除 ' + name);
   loadCovers();
+}
+
+let cxPollTimer = null;
+let agSessionId = '';
+
+async function startCodexOAuth() {
+  if (cxPollTimer) { clearInterval(cxPollTimer); cxPollTimer = null; }
+  const box = document.getElementById('cx_oauth_box');
+  const msg = document.getElementById('cx_oauth_msg');
+  box.style.display = 'block';
+  msg.textContent = '正在向 OpenAI 请求设备授权码...（如在国内请先在下方第4项填好代理并保存）';
+  const res = await fetch('/api/oauth/codex/start', { method: 'POST' });
+  const r = await res.json();
+  if (!r.ok) {
+    msg.textContent = '获取失败：' + (r.error || '未知错误');
+    toast('获取 Codex 登录码失败');
+    return;
+  }
+  msg.innerHTML = `1. 点击打开授权页：<a href="${esc(r.verification_url)}" target="_blank" style="font-weight:700;color:#1d4ed8;">${esc(r.verification_url)}</a><br/>` +
+    `2. 输入一次性设备码：<b style="font-size:18px;letter-spacing:2px;background:#fff;padding:2px 10px;border-radius:6px;border:1px solid #93c5fd;">${esc(r.user_code)}</b>` +
+    ` <button class="btn" style="padding:3px 10px;font-size:12px;" onclick="navigator.clipboard&&navigator.clipboard.writeText('${esc(r.user_code)}');toast('已复制设备码')">复制码</button><br/>` +
+    `<span id="cx_poll_state">3. 正在自动等待你在浏览器确认授权...</span>`;
+  const devId = r.device_auth_id, uCode = r.user_code;
+  cxPollTimer = setInterval(async () => {
+    try {
+      const pRes = await fetch('/api/oauth/codex/poll', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ device_auth_id: devId, user_code: uCode })
+      });
+      const pr = await pRes.json();
+      if (!pr.ok) {
+        clearInterval(cxPollTimer); cxPollTimer = null;
+        document.getElementById('cx_poll_state').textContent = '授权中止：' + (pr.error || '失败');
+        return;
+      }
+      if (!pr.pending && pr.access_token) {
+        clearInterval(cxPollTimer); cxPollTimer = null;
+        document.getElementById('cx_mode').value = 'codex_wham';
+        document.getElementById('cx_token').value = pr.access_token;
+        if (pr.refresh_token) document.getElementById('cx_refresh').value = pr.refresh_token;
+        if (pr.account_id) document.getElementById('cx_acc').value = pr.account_id;
+        document.getElementById('cx_poll_state').innerHTML = '<b>已成功获取 Codex Token！</b>正在自动保存...';
+        toast('Codex Token 获取成功！');
+        saveAll();
+      }
+    } catch (e) {}
+  }, Math.max(3000, (r.interval_sec || 5) * 1000));
+}
+
+async function startAntigravityOAuth() {
+  const box = document.getElementById('ag_oauth_box');
+  const step = document.getElementById('ag_oauth_step');
+  box.style.display = 'block';
+  step.textContent = '正在生成 Google OAuth PKCE 授权链接...';
+  const res = await fetch('/api/oauth/antigravity/start', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      client_id: document.getElementById('ag_cid').value.trim(),
+      client_secret: document.getElementById('ag_csec').value.trim()
+    })
+  });
+  const r = await res.json();
+  if (!r.ok) { step.textContent = '提示：' + (r.error || '生成失败'); return; }
+  agSessionId = r.session_id;
+  step.innerHTML = `1. 点击链接登录你的 Google 账号：<a href="${esc(r.auth_url)}" target="_blank" style="font-weight:700;color:#15803d;">打开 Google 授权页面 →</a><br/>` +
+    `2. 同意授权后浏览器会跳转到 <code>http://localhost:51121/oauth-callback?code=...</code>（页面提示无法打开属正常现象）<br/>` +
+    `3. 复制浏览器地址栏中的<b>完整网址</b>粘贴到下方输入框，点击「完成换取 Token」即可！`;
+}
+
+async function exchangeAntigravityCode() {
+  const raw = document.getElementById('ag_oauth_input').value.trim();
+  if (!raw) { toast('请先粘贴授权跳转后的网址或 code'); return; }
+  toast('正在向 Google 换取 Antigravity Token...');
+  const res = await fetch('/api/oauth/antigravity/exchange', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      session_id: agSessionId,
+      input: raw,
+      client_id: document.getElementById('ag_cid').value.trim(),
+      client_secret: document.getElementById('ag_csec').value.trim()
+    })
+  });
+  const r = await res.json();
+  if (!r.ok) {
+    toast('换取失败：' + (r.error || '未知错误'));
+    return;
+  }
+  document.getElementById('ag_mode').value = 'antigravity_oauth';
+  if (r.refresh_token) document.getElementById('ag_refresh').value = r.refresh_token;
+  if (r.access_token) cfg.quotas.antigravity.bearer_token = r.access_token;
+  if (r.project_id) document.getElementById('ag_proj').value = r.project_id;
+  document.getElementById('ag_oauth_box').style.display = 'none';
+  toast(r.message || 'Antigravity Token 获取成功！');
+  saveAll();
+}
+
+async function autoExtractViaSSH() {
+  const idx = Number(document.getElementById('ag_ssh_idx').value) || 0;
+  const sv = (cfg.servers || [])[idx] || (cfg.servers || [])[0];
+  if (!sv || !sv.ssh_host) {
+    toast('请先在第 2 项填写至少一台 SSH 服务器地址和密码/私钥');
+    return;
+  }
+  toast('正在通过 SSH 自动提取 Codex & Antigravity 凭据...');
+  const res = await fetch('/api/auto-tokens/ssh', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(sv)
+  });
+  const r = await res.json();
+  applyDetectedTokens(r);
+}
+
+async function autoExtractLocal() {
+  toast('正在探测本机 Codex / Antigravity 凭据...');
+  const res = await fetch('/api/auto-tokens/local');
+  const r = await res.json();
+  applyDetectedTokens(r);
+}
+
+function applyDetectedTokens(r) {
+  if (r.codex_found && r.codex_access_token) {
+    document.getElementById('cx_mode').value = 'codex_wham';
+    document.getElementById('cx_token').value = r.codex_access_token;
+    if (r.codex_refresh_token) document.getElementById('cx_refresh').value = r.codex_refresh_token;
+    if (r.codex_account_id) document.getElementById('cx_acc').value = r.codex_account_id;
+  }
+  if (r.agy_found && r.agy_command) {
+    document.getElementById('ag_mode').value = 'ssh_agy';
+    document.getElementById('ag_ssh_cmd').value = r.agy_command;
+  }
+  toast(r.message || '探测完成');
+}
+
+function importCodexFile(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const obj = JSON.parse(reader.result);
+      const tok = (obj.tokens && obj.tokens.access_token) || obj.access_token || obj.OPENAI_API_KEY || '';
+      const rtok = (obj.tokens && obj.tokens.refresh_token) || obj.refresh_token || '';
+      const acc = (obj.tokens && obj.tokens.account_id) || obj.account_id || '';
+      if (!tok) { toast('文件中未找到 access_token'); return; }
+      document.getElementById('cx_mode').value = 'codex_wham';
+      document.getElementById('cx_token').value = tok;
+      if (rtok) document.getElementById('cx_refresh').value = rtok;
+      if (acc) document.getElementById('cx_acc').value = acc;
+      toast('已成功解析 auth.json！请点击右上角保存');
+    } catch (e) {
+      toast('JSON 解析失败：' + e.message);
+    }
+  };
+  reader.readAsText(file);
+  input.value = '';
 }
 
 loadAll();

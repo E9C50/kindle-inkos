@@ -4,9 +4,28 @@ import (
 	"crypto/md5"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestVIDNormalizationAndAPIKeyExtract(t *testing.T) {
+	if got := parseJSONVID(json.RawMessage(`521307312`)); got != "521307312" {
+		t.Fatalf("numeric vid mismatch: got %q", got)
+	}
+	if got := parseJSONVID(json.RawMessage(`"521307312"`)); got != "521307312" {
+		t.Fatalf("string vid mismatch: got %q", got)
+	}
+	if got := normalizeVIDString("5.21307312e+08"); got != "521307312" {
+		t.Fatalf("scientific notation repair failed: got %q", got)
+	}
+	if got := extractAPIKeyFromJSON([]byte(`{"apikey":"sk_test_123"}`)); got != "sk_test_123" {
+		t.Fatalf("extract apikey failed: got %q", got)
+	}
+	if got := extractAPIKeyFromJSON([]byte(`{"data":{"apiKey":"sk_nested_456"}}`)); got != "sk_nested_456" {
+		t.Fatalf("extract nested apiKey failed: got %q", got)
+	}
+}
 
 func TestEncodeIDAndSignQuery(t *testing.T) {
 	enc := EncodeID("3300020105")

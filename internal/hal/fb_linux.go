@@ -31,14 +31,22 @@ const (
 	mxcfbWaitCompleteWario = 0xC008462F
 	// _IOW('F', 0x2F, uint32)
 	mxcfbWaitCompleteStd = 0x4004462F
+	// _IOW('F', 0x37, uint32)
+	mxcfbWaitSubmission = 0x40044637
 
-	waveformModeInit = 0x0
-	waveformModeDU   = 0x1
-	waveformModeGC16 = 0x2
-	waveformModeAuto = 0x101
+	waveformModeInit     = 0x0
+	waveformModeDU       = 0x1
+	waveformModeGC16     = 0x2
+	waveformModeGC16Fast = 0x3
+	waveformModeGL16     = 0x5
+	waveformModeGL16Fast = 0x6
+	waveformModeREAGL    = 0x8
+	waveformModeAuto     = 0x101
 
 	updateModePartial = 0x0
 	updateModeFull    = 0x1
+
+	epdcFlagForceMono = 0x2
 
 	tempUseAmbient = 0x1000
 	tempUseAuto    = 0x1001
@@ -154,6 +162,7 @@ type KindleDisplay struct {
 	bpp          int
 	invertGray   bool
 	markerSeq    uint32
+	lastMarker   uint32
 	ioctlVariant int // 0=auto, 1=wario(72B), 2=std(64B), 3=cli-fallback
 }
 
@@ -225,6 +234,17 @@ func (d *KindleDisplay) Present(img *image.Gray, region image.Rectangle, mode Re
 		return d.presentViaCLI(img, mode)
 	}
 
+	// CRITICAL EPDC FENCE: always wait for the previous framebuffer scanout to finish
+	// BEFORE overwriting mmapData, completely preventing old-frame / new-frame overlap!
+	if d.lastMarker != 0 {
+		if d.ioctlVariant == 1 {
+			d.waitMarkerWario(d.lastMarker)
+		} else if d.ioctlVariant == 2 {
+			d.waitMarkerStd(d.lastMarker)
+		}
+		d.lastMarker = 0
+	}
+
 	srcBounds := img.Bounds()
 	switch d.bpp {
 	case 8:
@@ -293,17 +313,29 @@ func (d *KindleDisplay) Present(img *image.Gray, region image.Rectangle, mode Re
 }
 
 func (d *KindleDisplay) triggerEPDCUpdate(region image.Rectangle, mode RefreshMode) error {
-	waveform := uint32(waveformModeGC16)
-	updateMode := uint32(updateModePartial)
+	// Match KPW3 Carta (Wario refresh_k51) waveforms:
+	// - RefreshFast: Carta REAGL (0x8) + FULL -> silent no-flash crisp update with ZERO overlap!
+	// - RefreshGray: GC16_FAST (0x3) + FULL   -> crisp 16-level gray UI update clearing all old pixels!
+	// - RefreshFull: GC16 (0x2) + FULL        -> true flashing anti-ghosting full wipe!
+	waveform := uint32(waveformModeREAGL)
+	histBW := uint32(waveformModeREAGL)
+	histGray := uint32(waveformModeREAGL)
+	updateMode := uint32(updateModeFull)
 	switch mode {
 	case RefreshFast:
-		waveform = waveformModeDU
-		updateMode = updateModePartial
+		waveform = waveformModeREAGL
+		histBW = waveformModeREAGL
+		histGray = waveformModeREAGL
+		updateMode = updateModeFull
 	case RefreshGray:
-		waveform = waveformModeGC16
-		updateMode = updateModePartial
+		waveform = waveformModeGC16Fast
+		histBW = waveformModeDU
+		histGray = waveformModeGC16Fast
+		updateMode = updateModeFull
 	case RefreshFull:
 		waveform = waveformModeGC16
+		histBW = waveformModeDU
+		histGray = waveformModeGC16
 		updateMode = updateModeFull
 	}
 
@@ -325,30 +357,38 @@ func (d *KindleDisplay) triggerEPDCUpdate(region image.Rectangle, mode RefreshMo
 			WaveformMode:         waveform,
 			UpdateMode:           updateMode,
 			UpdateMarker:         marker,
-			HistBWWaveformMode:   waveformModeDU,
-			HistGrayWaveformMode: waveformModeGC16,
-			Temp:                 tempUseAmbient,
+			HistBWWaveformMode:   histBW,
+			HistGrayWaveformMode: histGray,
+			Temp:                 tempUseAuto,
 			Flags:                0,
 		}
 		if err := ioctl(d.file.Fd(), mxcfbSendUpdateWario, uintptr(unsafe.Pointer(&u))); err == nil {
 			d.ioctlVariant = 1
+			d.lastMarker = marker
 			d.waitMarkerWario(marker)
+			d.lastMarker = 0
 			return nil
 		}
 	}
 
 	if d.ioctlVariant == 0 || d.ioctlVariant == 2 {
+		stdWfm := waveform
+		if stdWfm == waveformModeREAGL || stdWfm == waveformModeGC16Fast {
+			stdWfm = waveformModeGC16
+		}
 		u := mxcfbUpdateDataStd{
 			UpdateRegion: rect,
-			WaveformMode: waveform,
+			WaveformMode: stdWfm,
 			UpdateMode:   updateMode,
 			UpdateMarker: marker,
-			Temp:         tempUseAmbient,
+			Temp:         tempUseAuto,
 			Flags:        0,
 		}
 		if err := ioctl(d.file.Fd(), mxcfbSendUpdateStd, uintptr(unsafe.Pointer(&u))); err == nil {
 			d.ioctlVariant = 2
+			d.lastMarker = marker
 			d.waitMarkerStd(marker)
+			d.lastMarker = 0
 			return nil
 		}
 	}

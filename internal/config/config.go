@@ -101,7 +101,11 @@ type QuotaProviderConfig struct {
 	APIURL           string            `json:"api_url"`
 	APIKey           string            `json:"api_key"`
 	BearerToken      string            `json:"bearer_token"`
-	AccountID        string            `json:"account_id,omitempty"` // Optional ChatGPT-Account-Id for codex_wham
+	RefreshToken     string            `json:"refresh_token,omitempty"`
+	AccountID         string            `json:"account_id,omitempty"`          // Optional ChatGPT-Account-Id for codex_wham
+	ProjectID         string            `json:"project_id,omitempty"`          // Optional Google Cloud project_id for antigravity_oauth
+	OAuthClientID     string            `json:"oauth_client_id,omitempty"`     // Optional Google OAuth Client ID for antigravity_oauth
+	OAuthClientSecret string            `json:"oauth_client_secret,omitempty"` // Optional Google OAuth Client Secret for antigravity_oauth
 	Headers          map[string]string `json:"headers,omitempty"`
 	BudgetCNY        float64           `json:"budget_cny,omitempty"`
 	MonthlyBudgetUSD float64           `json:"monthly_budget_usd,omitempty"`
@@ -149,22 +153,26 @@ func Default() *Config {
 			FrontlightDefault:  0,
 			KOReaderScript:     "/mnt/us/koreader/koreader.sh",
 			FontPaths: []string{
-				"./fonts/NotoSansSC-Regular.ttf",
-				"./fonts/Deng.ttf",
+				"./fonts/NotoSansSC-Medium.ttf",
+				"./fonts/msyh.ttc",
+				"/mnt/us/inkos/fonts/font.ttc",
 				"/mnt/us/inkos/fonts/font.ttf",
 				"/usr/java/lib/fonts/STHeitiMedium.ttf",
 				"/usr/java/lib/fonts/STSongMedium.ttf",
 				"/usr/java/lib/fonts/DroidSansFallback.ttf",
-				"C:/Windows/Fonts/Deng.ttf",
+				"C:/Windows/Fonts/msyh.ttc",
 				"C:/Windows/Fonts/simhei.ttf",
+				"C:/Windows/Fonts/Dengb.ttf",
 			},
 			BoldFontPaths: []string{
 				"./fonts/NotoSansSC-Bold.ttf",
-				"./fonts/Dengb.ttf",
+				"./fonts/msyhbd.ttc",
+				"/mnt/us/inkos/fonts/font-bold.ttc",
 				"/mnt/us/inkos/fonts/font-bold.ttf",
 				"/usr/java/lib/fonts/STHeitiMedium.ttf",
-				"C:/Windows/Fonts/Dengb.ttf",
+				"C:/Windows/Fonts/msyhbd.ttc",
 				"C:/Windows/Fonts/simhei.ttf",
+				"C:/Windows/Fonts/Dengb.ttf",
 			},
 			MonoFontPaths: []string{
 				"./fonts/CascadiaMono.ttf",

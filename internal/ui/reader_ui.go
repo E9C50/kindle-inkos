@@ -199,18 +199,21 @@ func drawReaderPage(c *Canvas, st RenderState) {
 	}
 	c.HLine(style.MarginX, 66, w-style.MarginX*2, 1, InkLight)
 
-	// 2. Typeset Body Lines (300 PPI crisp black ink on pure white paper)
+	// 2. Typeset Body Lines (300 PPI crisp dark ink on pure white paper, honoring Aa InkWeight: 1=标准, 2=浓墨, 3=特粗)
+	prevBoost := c.TextBoldBoost
+	c.TextBoldBoost = style.InkWeight - 1
 	for _, line := range st.ReaderPage.Lines {
 		if line.IsRule {
 			c.HLine(style.MarginX, line.Y, 96, 3, InkBlack)
 			continue
 		}
 		fs := FontRegular
-		if line.Bold {
+		if line.Bold || style.InkWeight >= 3 {
 			fs = FontBold
 		}
 		c.DrawText(style.MarginX+line.IndentPx, line.Y, line.Text, fs, line.SizePx, InkBlack)
 	}
+	c.TextBoldBoost = prevBoost
 
 	// 3. Subtle Kindle-official bottom running footer (y: h-64..h)
 	c.HLine(style.MarginX, h-66, w-style.MarginX*2, 1, InkLight)
@@ -353,7 +356,7 @@ func drawReaderTOCOverlay(c *Canvas, st RenderState) {
 
 func drawReaderAaSheet(c *Canvas, st RenderState) {
 	w, h := c.Width(), c.Height()
-	sheetH := 648
+	sheetH := 750
 	sheetY := h - sheetH
 
 	c.DimRect(0, 0, w, sheetY)
@@ -369,32 +372,40 @@ func drawReaderAaSheet(c *Canvas, st RenderState) {
 	style.Normalize()
 
 	// Header
-	c.DrawText(pad, sheetY+26, "Aa  排版与显示设置", FontBold, 32, InkBlack)
-	drawActionBtn(c, w-pad-130, sheetY+18, 130, 54, "完成", true, "aa:close")
-	c.HLine(pad, sheetY+88, cw, 1, InkRule)
+	c.DrawText(pad, sheetY+24, "Aa  排版与显示设置", FontBold, 32, InkBlack)
+	drawActionBtn(c, w-pad-130, sheetY+16, 130, 52, "完成", true, "aa:close")
+	c.HLine(pad, sheetY+82, cw, 1, InkRule)
 
-	// 1. Font Size (26 / 30 / 34 / 38 / 42)
-	y := sheetY + 110
+	// 1. Font Size (30 / 34 / 38 / 42 / 46)
+	y := sheetY + 100
 	c.DrawText(pad, y, fmt.Sprintf("字号大小（当前 %d px）", style.FontSize), FontBold, 23, InkDark)
 	sizes := []struct {
 		label string
 		val   int
 	}{
-		{"极小 26", 26},
 		{"较小 30", 30},
-		{"标准 34", 34},
-		{"较大 38", 38},
-		{"大号 42", 42},
+		{"适中 34", 34},
+		{"标准 38", 38},
+		{"较大 42", 42},
+		{"特大 46", 46},
 	}
 	gap := 14
 	bw := (cw - gap*4) / 5
 	for i, s := range sizes {
 		bx := pad + i*(bw+gap)
-		drawActionBtn(c, bx, y+38, bw, 56, s.label, style.FontSize == s.val, fmt.Sprintf("aa:size:%d", s.val))
+		drawActionBtn(c, bx, y+36, bw, 54, s.label, style.FontSize == s.val, fmt.Sprintf("aa:size:%d", s.val))
 	}
 
-	// 2. Line Spacing (1.45 / 1.65 / 1.90)
-	y += 120
+	// 2. Ink Weight / Boldness (1=标准 / 2=浓墨加深 / 3=特粗加黑)
+	y += 112
+	c.DrawText(pad, y, "字体粗细与墨色深浅（推荐浓墨/特粗）", FontBold, 23, InkDark)
+	bw3 := (cw - gap*2) / 3
+	drawActionBtn(c, pad, y+36, bw3, 54, "标准细墨", style.InkWeight == 1, "aa:weight:1")
+	drawActionBtn(c, pad+bw3+gap, y+36, bw3, 54, "浓墨加深 (推荐)", style.InkWeight == 2, "aa:weight:2")
+	drawActionBtn(c, pad+(bw3+gap)*2, y+36, bw3, 54, "特粗加黑", style.InkWeight == 3, "aa:weight:3")
+
+	// 3. Line Spacing (1.45 / 1.65 / 1.90)
+	y += 112
 	c.DrawText(pad, y, "行间距", FontBold, 23, InkDark)
 	lhs := []struct {
 		label string
@@ -405,14 +416,13 @@ func drawReaderAaSheet(c *Canvas, st RenderState) {
 		{"标准 (1.65×)", "aa:lh:165", style.LineSpacing >= 1.55 && style.LineSpacing < 1.78},
 		{"宽松 (1.90×)", "aa:lh:190", style.LineSpacing >= 1.78},
 	}
-	bw3 := (cw - gap*2) / 3
 	for i, l := range lhs {
 		bx := pad + i*(bw3+gap)
-		drawActionBtn(c, bx, y+38, bw3, 56, l.label, l.match, l.id)
+		drawActionBtn(c, bx, y+36, bw3, 54, l.label, l.match, l.id)
 	}
 
-	// 3. Horizontal Margins (44 / 64 / 92)
-	y += 120
+	// 4. Horizontal Margins (44 / 64 / 92)
+	y += 112
 	c.DrawText(pad, y, "页面留白边距", FontBold, 23, InkDark)
 	mgs := []struct {
 		label string
@@ -425,21 +435,21 @@ func drawReaderAaSheet(c *Canvas, st RenderState) {
 	}
 	for i, m := range mgs {
 		bx := pad + i*(bw3+gap)
-		drawActionBtn(c, bx, y+38, bw3, 56, m.label, m.match, m.id)
+		drawActionBtn(c, bx, y+36, bw3, 54, m.label, m.match, m.id)
 	}
 
-	// 4. Full-Refresh Interval & Global Dark Mode
-	y += 120
+	// 5. Full-Refresh Interval & Global Dark Mode
+	y += 112
 	c.DrawText(pad, y, "抗残影全刷频率 & 夜间反色", FontBold, 23, InkDark)
 	bw4 := (cw - gap*3) / 4
-	drawActionBtn(c, pad, y+38, bw4, 56, "每 6 页全刷", style.FullRefreshPages == 6 || style.FullRefreshPages == 8, "aa:fr:6")
-	drawActionBtn(c, pad+bw4+gap, y+38, bw4, 56, "每 12 页全刷", style.FullRefreshPages == 12, "aa:fr:12")
-	drawActionBtn(c, pad+(bw4+gap)*2, y+38, bw4, 56, "仅手动全刷", style.FullRefreshPages == 0, "aa:fr:0")
+	drawActionBtn(c, pad, y+36, bw4, 54, "每 6 页全刷", style.FullRefreshPages == 6 || style.FullRefreshPages == 8, "aa:fr:6")
+	drawActionBtn(c, pad+bw4+gap, y+36, bw4, 54, "每 12 页全刷", style.FullRefreshPages == 12, "aa:fr:12")
+	drawActionBtn(c, pad+(bw4+gap)*2, y+36, bw4, 54, "仅手动全刷", style.FullRefreshPages == 0, "aa:fr:0")
 	darkBtnLabel := "夜间黑底"
 	if st.DarkMode {
 		darkBtnLabel = "夜间: 已开启"
 	}
-	drawActionBtn(c, pad+(bw4+gap)*3, y+38, bw4, 56, darkBtnLabel, st.DarkMode, "cc:dark_mode")
+	drawActionBtn(c, pad+(bw4+gap)*3, y+36, bw4, 54, darkBtnLabel, st.DarkMode, "cc:dark_mode")
 }
 
 func drawSmallNavBtn(c *Canvas, x, y, w, h int, label string, enabled bool, hitID string) {

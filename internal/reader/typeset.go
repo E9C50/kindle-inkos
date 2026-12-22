@@ -15,26 +15,28 @@ type Measurer interface {
 
 // StyleConfig holds Kindle-official style typography preferences for 300 PPI e-ink reading.
 type StyleConfig struct {
-	FontSize         int     `json:"font_size"`          // 26, 30, 34, 38, 42
+	FontSize         int     `json:"font_size"`          // 30, 34, 38, 42, 46
 	LineSpacing      float64 `json:"line_spacing"`       // 1.45, 1.65, 1.90
 	MarginX          int     `json:"margin_x"`           // 44, 64, 92
 	FullRefreshPages int     `json:"full_refresh_pages"` // 6, 12, 0 (off)
+	InkWeight        int     `json:"ink_weight"`         // 1=标准, 2=浓墨(推荐默认), 3=特粗
 	DarkMode         bool    `json:"dark_mode"`
 }
 
 func DefaultStyle() StyleConfig {
 	return StyleConfig{
-		FontSize:         34,
+		FontSize:         38,
 		LineSpacing:      1.65,
 		MarginX:          64,
-		FullRefreshPages: 8,
+		FullRefreshPages: 6,
+		InkWeight:        2,
 		DarkMode:         false,
 	}
 }
 
 func (s *StyleConfig) Normalize() {
-	if s.FontSize < 22 || s.FontSize > 52 {
-		s.FontSize = 34
+	if s.FontSize < 24 || s.FontSize > 54 {
+		s.FontSize = 38
 	}
 	if s.LineSpacing < 1.2 || s.LineSpacing > 2.4 {
 		s.LineSpacing = 1.65
@@ -43,7 +45,10 @@ func (s *StyleConfig) Normalize() {
 		s.MarginX = 64
 	}
 	if s.FullRefreshPages < 0 || s.FullRefreshPages > 30 {
-		s.FullRefreshPages = 8
+		s.FullRefreshPages = 6
+	}
+	if s.InkWeight < 1 || s.InkWeight > 3 {
+		s.InkWeight = 2
 	}
 }
 

@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -160,8 +163,68 @@ func (c *Client) loadSession() {
 		if s.Cookies == nil {
 			s.Cookies = map[string]string{}
 		}
+		// Auto-repair legacy scientific-notation user_vid (e.g. "5.21307312e+08" -> "521307312")
+		fixed := false
+		if norm := normalizeVIDString(s.UserVID); norm != s.UserVID {
+			s.UserVID = norm
+			fixed = true
+		}
+		if norm := normalizeVIDString(s.Cookies["wr_vid"]); norm != s.Cookies["wr_vid"] {
+			s.Cookies["wr_vid"] = norm
+			fixed = true
+		}
 		c.session = s
+		if fixed {
+			c.saveSession()
+		}
 	}
+}
+
+func normalizeVIDString(s string) string {
+	s = strings.TrimSpace(strings.Trim(s, `"`))
+	if s == "" || s == "null" {
+		return ""
+	}
+	if strings.ContainsAny(s, "eE.") {
+		if f, err := strconv.ParseFloat(s, 64); err == nil && f > 0 && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return strconv.FormatInt(int64(math.Round(f)), 10)
+		}
+	}
+	return s
+}
+
+func parseJSONVID(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return ""
+	}
+	if strings.HasPrefix(s, `"`) {
+		var unq string
+		if json.Unmarshal(raw, &unq) == nil {
+			return normalizeVIDString(unq)
+		}
+	}
+	return normalizeVIDString(s)
+}
+
+func extractAPIKeyFromJSON(body []byte) string {
+	var top map[string]any
+	if json.Unmarshal(body, &top) != nil {
+		return ""
+	}
+	for _, k := range []string{"apikey", "apiKey", "api_key", "key"} {
+		if v, ok := top[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	if data, ok := top["data"].(map[string]any); ok {
+		for _, k := range []string{"apikey", "apiKey", "api_key", "key"} {
+			if v, ok := data[k].(string); ok && strings.TrimSpace(v) != "" {
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	return ""
 }
 
 func (c *Client) saveSession() {
@@ -235,18 +298,22 @@ func (c *Client) PollQRLogin(ctx context.Context, qs *QRSession) (bool, string, 
 	mergeSetCookies(qs.Cookies, hdr)
 
 	var info struct {
-		Succeed      bool   `json:"succeed"`
-		Expired      bool   `json:"expired"`
-		Scanned      bool   `json:"scanned"`
-		WebLoginVid  any    `json:"webLoginVid"`
-		AccessToken  string `json:"accessToken"`
-		RefreshToken string `json:"refreshToken"`
+		Succeed      bool            `json:"succeed"`
+		Expired      bool            `json:"expired"`
+		Scanned      bool            `json:"scanned"`
+		LogicCode    string          `json:"logicCode"`
+		WebLoginVid  json.RawMessage `json:"webLoginVid"`
+		AccessToken  string          `json:"accessToken"`
+		RefreshToken string          `json:"refreshToken"`
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
 		return false, "等待扫码...", nil
 	}
-	if info.Expired {
+	if info.Expired || info.LogicCode == "LOGIN_TIMEOUT" {
 		return false, "二维码已过期", fmt.Errorf("二维码已过期，请重新生成")
+	}
+	if info.LogicCode == "NEED_OTP" {
+		return false, "需手机验证码（请在手机端重试或配置页填 API Key）", fmt.Errorf("当前登录触发短信验证，请重新扫码或在配网页填入 Skill API Key")
 	}
 	if !info.Succeed {
 		if info.Scanned {
@@ -255,10 +322,11 @@ func (c *Client) PollQRLogin(ctx context.Context, qs *QRSession) (bool, string, 
 		return false, "请使用手机微信扫描上方二维码", nil
 	}
 
-	vid := fmt.Sprint(info.WebLoginVid)
-	if vid == "" || vid == "<nil>" || info.AccessToken == "" {
-		return false, "", fmt.Errorf("登录响应缺少账号凭证")
+	vid := parseJSONVID(info.WebLoginVid)
+	if vid == "" || info.AccessToken == "" {
+		return false, "", fmt.Errorf("登录响应缺少账号凭证 (vid=%q)", vid)
 	}
+	log.Printf("[WeRead] QR login confirmed for exact vid=%s", vid)
 
 	cookies := copyMap(qs.Cookies)
 	cookies["wr_vid"] = vid
@@ -268,40 +336,7 @@ func (c *Client) PollQRLogin(ctx context.Context, qs *QRSession) (bool, string, 
 		cookies["wr_rt"] = URLEncode(info.RefreshToken)
 	}
 
-	authHdr := map[string]string{
-		"Referer": BaseURL + "/r/weread-skills",
-		"Cookie":  formatCookieHeader(cookies),
-		"X-Vid":   vid,
-		"X-Skey":  info.AccessToken,
-	}
-
-	userName := "微信读书用户"
-	if uBody, uHdr, err := c.doRaw(ctx, http.MethodGet, BaseURL+"/api/userInfo?userVid="+URLEncode(vid), nil, authHdr); err == nil {
-		mergeSetCookies(cookies, uHdr)
-		var uResp struct {
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(uBody, &uResp) == nil && uResp.Name != "" {
-			userName = uResp.Name
-		}
-	}
-
-	apiKey := ""
-	for attempt := 0; attempt < 3; attempt++ {
-		authHdr["Cookie"] = formatCookieHeader(cookies)
-		kBody, kHdr, err := c.doRaw(ctx, http.MethodGet, BaseURL+"/api/skills/apikeyGet?only_show=1", nil, authHdr)
-		if err == nil {
-			mergeSetCookies(cookies, kHdr)
-			var kResp struct {
-				APIKey string `json:"apikey"`
-			}
-			if json.Unmarshal(kBody, &kResp) == nil && kResp.APIKey != "" {
-				apiKey = kResp.APIKey
-				break
-			}
-		}
-		time.Sleep(400 * time.Millisecond)
-	}
+	userName, apiKey := c.fetchUserAndAPIKey(ctx, cookies, vid, info.AccessToken)
 
 	c.mu.Lock()
 	c.session = Session{
@@ -316,9 +351,92 @@ func (c *Client) PollQRLogin(ctx context.Context, qs *QRSession) (bool, string, 
 	c.saveSession()
 
 	if apiKey == "" {
-		return true, "登录成功（提示：若书架为空，请在微信读书 App → 我 → 设置 → 微信读书 Skill 获取一次 API Key 后重扫）", nil
+		return true, "登录成功但未读到 Skill Key（请点「同步书架」重试或在配网页填入）", nil
 	}
-	return true, "欢迎回来，" + userName, nil
+	return true, "欢迎回来，" + userName + "（已自动获取官方 Skill Key）", nil
+}
+
+func (c *Client) fetchUserAndAPIKey(ctx context.Context, cookies map[string]string, vid, skey string) (string, string) {
+	userName := "微信读书用户"
+	for attempt := 0; attempt < 3; attempt++ {
+		authHdr := map[string]string{
+			"Referer": BaseURL + "/r/weread-skills",
+			"Cookie":  formatCookieHeader(cookies),
+			"X-Vid":   vid,
+			"X-Skey":  skey,
+		}
+		uBody, uHdr, err := c.doRaw(ctx, http.MethodGet, BaseURL+"/api/userInfo?userVid="+URLEncode(vid), nil, authHdr)
+		if err == nil {
+			mergeSetCookies(cookies, uHdr)
+			var uResp struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(uBody, &uResp) == nil && uResp.Name != "" {
+				userName = uResp.Name
+			}
+			log.Printf("[WeRead] userInfo ok: name=%s", userName)
+			break
+		}
+		log.Printf("[WeRead] userInfo attempt %d failed: %v", attempt+1, err)
+		time.Sleep(500 * time.Millisecond)
+	}
+
+	apiKey := ""
+	for attempt := 0; attempt < 3; attempt++ {
+		authHdr := map[string]string{
+			"Referer": BaseURL + "/r/weread-skills",
+			"Cookie":  formatCookieHeader(cookies),
+			"X-Vid":   vid,
+			"X-Skey":  skey,
+		}
+		kBody, kHdr, err := c.doRaw(ctx, http.MethodGet, BaseURL+"/api/skills/apikeyGet?only_show=1", nil, authHdr)
+		if err == nil {
+			mergeSetCookies(cookies, kHdr)
+			if k := extractAPIKeyFromJSON(kBody); k != "" {
+				apiKey = k
+				log.Printf("[WeRead] apikeyGet ok (len=%d)", len(apiKey))
+				break
+			}
+			log.Printf("[WeRead] apikeyGet attempt %d returned empty key (body len=%d)", attempt+1, len(kBody))
+		} else {
+			log.Printf("[WeRead] apikeyGet attempt %d failed: %v", attempt+1, err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return userName, apiKey
+}
+
+// EnsureAPIKey tries to recover the official Skill API Key using existing cookies
+// (handy when upgrading from an older session or after generating the key in the app).
+func (c *Client) EnsureAPIKey(ctx context.Context) error {
+	sess := c.Session()
+	if sess.APIKey != "" {
+		return nil
+	}
+	vid := normalizeVIDString(sess.UserVID)
+	if vid == "" {
+		vid = normalizeVIDString(sess.Cookies["wr_vid"])
+	}
+	skey := sess.Cookies["wr_skey"]
+	if vid == "" || skey == "" {
+		return fmt.Errorf("未获取到微信读书 Skill API Key（请重新扫码登录）")
+	}
+	cookies := copyMap(sess.Cookies)
+	cookies["wr_vid"] = vid
+	name, key := c.fetchUserAndAPIKey(ctx, cookies, vid, skey)
+	if key == "" {
+		return fmt.Errorf("未获取到微信读书 Skill API Key（请重新扫码登录）")
+	}
+	c.mu.Lock()
+	c.session.UserVID = vid
+	if name != "" && name != "微信读书用户" {
+		c.session.UserName = name
+	}
+	c.session.APIKey = key
+	c.session.Cookies = cookies
+	c.mu.Unlock()
+	c.saveSession()
+	return nil
 }
 
 // ============================================================================
@@ -327,6 +445,12 @@ func (c *Client) PollQRLogin(ctx context.Context, qs *QRSession) (bool, string, 
 
 func (c *Client) gateway(ctx context.Context, apiName string, params map[string]any) ([]byte, error) {
 	sess := c.Session()
+	if sess.APIKey == "" {
+		if err := c.EnsureAPIKey(ctx); err != nil {
+			return nil, err
+		}
+		sess = c.Session()
+	}
 	if sess.APIKey == "" {
 		return nil, fmt.Errorf("未获取到微信读书 Skill API Key")
 	}

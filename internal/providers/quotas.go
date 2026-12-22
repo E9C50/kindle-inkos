@@ -42,6 +42,8 @@ func fetchOneQuota(ctx context.Context, client *http.Client, id string, cfg conf
 		return fetchOpenAICosts(ctx, client, id, cfg, loc)
 	case "ssh_agy":
 		return fetchAntigravityViaSSH(ctx, id, cfg, servers, loc)
+	case "antigravity_oauth":
+		return FetchAntigravityOAuthQuota(ctx, client, id, cfg, loc)
 	default:
 		return fetchStandardQuotaJSON(ctx, client, id, cfg, loc)
 	}
@@ -77,6 +79,12 @@ func fetchDeepSeekBalance(ctx context.Context, client *http.Client, id string, c
 		"Authorization": "Bearer " + strings.TrimSpace(cfg.APIKey),
 	}
 	body, err := doGet(ctx, client, endpoint, headers)
+	if err != nil && strings.TrimSpace(cfg.RefreshToken) != "" && (strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "403")) {
+		if freshTok, _, rerr := RefreshCodexToken(ctx, client, cfg.RefreshToken); rerr == nil && freshTok != "" {
+			headers["Authorization"] = "Bearer " + freshTok
+			body, err = doGet(ctx, client, endpoint, headers)
+		}
+	}
 	if err != nil {
 		return QuotaItem{
 			ID:           id,
@@ -201,6 +209,12 @@ func fetchCodexWham(ctx context.Context, client *http.Client, id string, cfg con
 	}
 
 	body, err := doGet(ctx, client, endpoint, headers)
+	if err != nil && strings.TrimSpace(cfg.RefreshToken) != "" && (strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "403")) {
+		if freshTok, _, rerr := RefreshCodexToken(ctx, client, cfg.RefreshToken); rerr == nil && freshTok != "" {
+			headers["Authorization"] = "Bearer " + freshTok
+			body, err = doGet(ctx, client, endpoint, headers)
+		}
+	}
 	if err != nil {
 		return QuotaItem{
 			ID:           id,
@@ -378,6 +392,12 @@ func fetchOpenAICosts(ctx context.Context, client *http.Client, id string, cfg c
 		"Authorization": "Bearer " + strings.TrimSpace(cfg.APIKey),
 	}
 	body, err := doGet(ctx, client, endpoint, headers)
+	if err != nil && strings.TrimSpace(cfg.RefreshToken) != "" && (strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "403")) {
+		if freshTok, _, rerr := RefreshCodexToken(ctx, client, cfg.RefreshToken); rerr == nil && freshTok != "" {
+			headers["Authorization"] = "Bearer " + freshTok
+			body, err = doGet(ctx, client, endpoint, headers)
+		}
+	}
 	if err != nil {
 		return QuotaItem{
 			ID:           id,

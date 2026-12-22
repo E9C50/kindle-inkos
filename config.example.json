@@ -12,22 +12,26 @@
     "frontlight_default": 0,
     "koreader_script": "/mnt/us/koreader/koreader.sh",
     "font_paths": [
-      "./fonts/NotoSansSC-Regular.ttf",
-      "./fonts/Deng.ttf",
+      "./fonts/NotoSansSC-Medium.ttf",
+      "./fonts/msyh.ttc",
+      "/mnt/us/inkos/fonts/font.ttc",
       "/mnt/us/inkos/fonts/font.ttf",
       "/usr/java/lib/fonts/STHeitiMedium.ttf",
       "/usr/java/lib/fonts/STSongMedium.ttf",
       "/usr/java/lib/fonts/DroidSansFallback.ttf",
-      "C:/Windows/Fonts/Deng.ttf",
-      "C:/Windows/Fonts/simhei.ttf"
+      "C:/Windows/Fonts/msyh.ttc",
+      "C:/Windows/Fonts/simhei.ttf",
+      "C:/Windows/Fonts/Dengb.ttf"
     ],
     "bold_font_paths": [
       "./fonts/NotoSansSC-Bold.ttf",
-      "./fonts/Dengb.ttf",
+      "./fonts/msyhbd.ttc",
+      "/mnt/us/inkos/fonts/font-bold.ttc",
       "/mnt/us/inkos/fonts/font-bold.ttf",
       "/usr/java/lib/fonts/STHeitiMedium.ttf",
-      "C:/Windows/Fonts/Dengb.ttf",
-      "C:/Windows/Fonts/simhei.ttf"
+      "C:/Windows/Fonts/msyhbd.ttc",
+      "C:/Windows/Fonts/simhei.ttf",
+      "C:/Windows/Fonts/Dengb.ttf"
     ],
     "mono_font_paths": [
       "./fonts/CascadiaMono.ttf",

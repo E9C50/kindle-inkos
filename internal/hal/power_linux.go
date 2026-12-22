@@ -4,9 +4,12 @@ package hal
 
 import (
 	"fmt"
+	"log"
+	"math"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +17,7 @@ import (
 
 type KindlePower struct {
 	frontlightPath string
+	maxBrightness  int
 	frontlightVal  int
 }
 
@@ -24,14 +28,26 @@ func NewKindlePower(defaultFL int) *KindlePower {
 		"/sys/class/backlight/mxc_msp430.0/brightness",
 	}
 	flPath := ""
+	maxBright := 4095
 	for _, p := range candidates {
 		if _, err := os.Stat(p); err == nil {
 			flPath = p
+			maxPath := filepath.Join(filepath.Dir(p), "max_brightness")
+			if mb, err := os.ReadFile(maxPath); err == nil {
+				if v, err := strconv.Atoi(strings.TrimSpace(string(mb))); err == nil && v > 0 {
+					maxBright = v
+				}
+			}
 			break
 		}
 	}
-	kp := &KindlePower{frontlightPath: flPath, frontlightVal: defaultFL}
-	_ = kp.SetFrontlight(defaultFL)
+	kp := &KindlePower{frontlightPath: flPath, maxBrightness: maxBright, frontlightVal: defaultFL}
+	// Preserve current hardware brightness on startup unless user explicitly configured > 0 default
+	if defaultFL > 0 {
+		_ = kp.SetFrontlight(defaultFL)
+	} else {
+		kp.frontlightVal = kp.Frontlight()
+	}
 	return kp
 }
 
@@ -79,11 +95,20 @@ func (p *KindlePower) Battery() BatteryStatus {
 }
 
 func (p *KindlePower) Frontlight() int {
+	// On KPW3, if raw sysfs LED brightness is 0, the frontlight is genuinely off
 	if p.frontlightPath != "" {
 		if b, err := os.ReadFile(p.frontlightPath); err == nil {
-			if v, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
-				p.frontlightVal = v
+			if raw, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && raw == 0 {
+				p.frontlightVal = 0
+				return 0
 			}
+		}
+	}
+	// Query official Kindle powerd 0..24 perceptual scale via LIPC
+	if out, err := exec.Command("lipc-get-prop", "-i", "com.lab126.powerd", "flIntensity").Output(); err == nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil && v >= 0 && v <= 24 {
+			p.frontlightVal = v
+			return v
 		}
 	}
 	return p.frontlightVal
@@ -97,10 +122,36 @@ func (p *KindlePower) SetFrontlight(level int) error {
 		level = 24
 	}
 	p.frontlightVal = level
-	if p.frontlightPath == "" {
+
+	// 1. Primary path on KPW3: Kindle powerd LIPC integer property maps 0..24 perceptual curve
+	//    to max77696-bl's 0..4095 hardware DAC properly!
+	lipcErr := exec.Command("lipc-set-prop", "-i", "com.lab126.powerd", "flIntensity", strconv.Itoa(level)).Run()
+
+	// 2. On KPW3 (!canTurnFrontlightOff), powerd flIntensity=0 still leaves LED dimly lit;
+	//    explicitly write 0 to sysfs to truly turn off the frontlight!
+	if level == 0 && p.frontlightPath != "" {
+		_ = os.WriteFile(p.frontlightPath, []byte("0\n"), 0644)
 		return nil
 	}
-	return os.WriteFile(p.frontlightPath, []byte(strconv.Itoa(level)+"\n"), 0644)
+
+	if lipcErr == nil {
+		return nil
+	}
+	log.Printf("[Power] lipc flIntensity=%d failed (%v), using scaled sysfs fallback (max=%d)", level, lipcErr, p.maxBrightness)
+
+	// 3. Direct sysfs fallback scaled to real max_brightness (e.g. 4095 on max77696-bl)
+	if p.frontlightPath == "" {
+		return lipcErr
+	}
+	maxB := p.maxBrightness
+	if maxB <= 0 {
+		maxB = 4095
+	}
+	rawVal := int(math.Round(math.Pow(float64(level)/24.0, 2.0) * float64(maxB)))
+	if level > 0 && rawVal < 20 {
+		rawVal = 20
+	}
+	return os.WriteFile(p.frontlightPath, []byte(strconv.Itoa(rawVal)+"\n"), 0644)
 }
 
 func (p *KindlePower) SuspendUntil(d time.Duration) error {

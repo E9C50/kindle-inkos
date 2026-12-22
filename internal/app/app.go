@@ -180,11 +180,17 @@ func (a *App) OnCoversUpdated() {
 
 func (a *App) SetPage(p ui.Page) {
 	a.mu.Lock()
+	changed := a.page != p
 	a.page = p
 	a.controlCenterOpen = false
 	a.lastInteract = time.Now().In(a.loc)
 	a.mu.Unlock()
-	a.RenderNow(hal.RefreshGray)
+	if changed {
+		// Full GC16 wipe when switching top-level views eliminates any old-page overlap!
+		a.RenderNow(hal.RefreshFull)
+	} else {
+		a.RenderNow(hal.RefreshGray)
+	}
 }
 
 // Helper methods used by -export-preview to capture every v2.0 screen cleanly
@@ -399,14 +405,14 @@ func (a *App) HandleEvent(ctx context.Context, ev hal.InputEvent) {
 			a.mu.Lock()
 			a.controlCenterOpen = false
 			a.mu.Unlock()
-			a.RenderNow(hal.RefreshGray)
+			a.RenderNow(hal.RefreshFull)
 			return
 		}
 		if curPage == ui.PageReader && a.readerAaOpen {
 			a.mu.Lock()
 			a.readerAaOpen = false
 			a.mu.Unlock()
-			a.RenderNow(hal.RefreshGray)
+			a.RenderNow(hal.RefreshFull)
 		}
 		return
 	case hal.EventSwipeLeft:
@@ -487,6 +493,12 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		}
 		return
 	}
+	if strings.HasPrefix(hit, "aa:weight:") {
+		if wt, err := strconv.Atoi(strings.TrimPrefix(hit, "aa:weight:")); err == nil {
+			a.updateReaderStyle(func(s *reader.StyleConfig) { s.InkWeight = wt })
+		}
+		return
+	}
 
 	switch hit {
 	// -------------------- GLOBAL PULL-DOWN CONTROL CENTER --------------------
@@ -502,7 +514,7 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.mu.Lock()
 		a.controlCenterOpen = false
 		a.mu.Unlock()
-		a.RenderNow(hal.RefreshGray)
+		a.RenderNow(hal.RefreshFull)
 	case "cc:noop", "weread:qr_noop", "reader:noop", "toc:noop", "aa:noop":
 		return
 	case "cc:airplane":
@@ -618,6 +630,15 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.rebuildBookshelfLocked()
 		a.mu.Unlock()
 		a.SetPage(ui.PageWeReadShelf)
+		// Auto-recover Skill API Key & shelf if user has valid cookies from an earlier login
+		sess := a.wrClient.Session()
+		if sess.LoggedIn() && sess.APIKey == "" {
+			go func() {
+				rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				a.syncWeReadShelf(rctx, true)
+			}()
+		}
 	case "nav:cover":
 		a.enterCoverMode(ctx)
 	case "nav:settings":
@@ -641,7 +662,7 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.startWeReadQR(ctx)
 	case "weread:qr_close":
 		a.stopWeReadQR()
-		a.RenderNow(hal.RefreshGray)
+		a.RenderNow(hal.RefreshFull)
 	case "weread:sync":
 		a.ShowToast("正在同步微信读书书架与本地书籍...", 3*time.Second)
 		go func() {
@@ -691,7 +712,7 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.readerTOCOpen = false
 		a.readerAaOpen = false
 		a.mu.Unlock()
-		a.RenderNow(hal.RefreshFast)
+		a.RenderNow(hal.RefreshFull)
 	case "reader:back":
 		a.reportCurrentProgressAsync()
 		a.mu.Lock()
@@ -713,7 +734,7 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.mu.Lock()
 		a.readerTOCOpen = false
 		a.mu.Unlock()
-		a.RenderNow(hal.RefreshGray)
+		a.RenderNow(hal.RefreshFull)
 	case "toc:prev":
 		a.mu.Lock()
 		if a.readerTOCPage > 0 {
@@ -740,7 +761,7 @@ func (a *App) handleAction(ctx context.Context, hit string, ev hal.InputEvent) {
 		a.mu.Lock()
 		a.readerAaOpen = false
 		a.mu.Unlock()
-		a.RenderNow(hal.RefreshGray)
+		a.RenderNow(hal.RefreshFull)
 	case "reader:prev_chap":
 		a.mu.Lock()
 		target := a.readerChapIdx - 1
@@ -1358,7 +1379,7 @@ func (a *App) cyclePage(delta int) {
 	next := (idx + delta + len(order)) % len(order)
 	a.page = order[next]
 	a.mu.Unlock()
-	a.RenderNow(hal.RefreshGray)
+	a.RenderNow(hal.RefreshFull)
 }
 
 func (a *App) enterCoverMode(ctx context.Context) {
