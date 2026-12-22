@@ -347,6 +347,9 @@ func fetchAntigravityViaSSH(ctx context.Context, id string, cfg config.QuotaProv
 	if cmd == "" {
 		cmd = "agy usage --json"
 	}
+	if !strings.HasPrefix(cmd, "/") && !strings.Contains(cmd, "PATH=") {
+		cmd = `export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"; ` + cmd
+	}
 	out, err := runSSHCommand(ctx, servers[idx], cmd)
 	if err != nil {
 		return QuotaItem{
@@ -362,23 +365,8 @@ func fetchAntigravityViaSSH(ctx context.Context, id string, cfg config.QuotaProv
 		}
 	}
 
-	// Parse either standard InkOS QuotaItem JSON or `agy usage --json` output cleanly
-	raw := strings.TrimSpace(out)
-	if start := strings.IndexByte(raw, '{'); start > 0 {
-		raw = raw[start:]
-	}
-	var item QuotaItem
-	if err := json.Unmarshal([]byte(raw), &item); err == nil && (item.PrimaryValue != "" || len(item.Buckets) > 0 || item.FiveHourPct != nil) {
-		item.ID = id
-		if item.Label == "" {
-			item.Label = label
-		}
-		if item.Plan == "" {
-			item.Plan = "SSH agy 直连"
-		}
-		item.Status = "ok"
-		item.UpdatedAt = time.Now().In(loc)
-		return item
+	if parsed, ok := parseAgyUsageJSON(out, id, label, loc); ok {
+		return parsed
 	}
 	return QuotaItem{
 		ID:           id,
@@ -390,6 +378,179 @@ func fetchAntigravityViaSSH(ctx context.Context, id string, cfg config.QuotaProv
 		RemainingPct: -1,
 		UpdatedAt:    time.Now().In(loc),
 	}
+}
+
+// parseAgyUsageJSON parses official `agy usage --json` (v1.5.22+ / v1.6.x) as well as standard InkOS QuotaItem JSON.
+func parseAgyUsageJSON(out, id, label string, loc *time.Location) (QuotaItem, bool) {
+	raw := strings.TrimSpace(out)
+	if start := strings.IndexByte(raw, '{'); start > 0 {
+		raw = raw[start:]
+	}
+	if raw == "" {
+		return QuotaItem{}, false
+	}
+
+	type agyBucket struct {
+		ID                string   `json:"id"`
+		Name              string   `json:"name"`
+		Window            string   `json:"window"`
+		RemainingFraction *float64 `json:"remaining_fraction"`
+		ResetTime         string   `json:"reset_time"`
+	}
+	type agyGroup struct {
+		Name        string      `json:"name"`
+		Description string      `json:"description"`
+		Buckets     []agyBucket `json:"buckets"`
+	}
+	var agyResp struct {
+		Status  string     `json:"status"`
+		Groups  []agyGroup `json:"groups"`
+		Command struct {
+			Name string `json:"name"`
+			Data struct {
+				Groups []agyGroup `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(raw), &agyResp); err == nil {
+		groups := agyResp.Command.Data.Groups
+		if len(groups) == 0 {
+			groups = agyResp.Groups
+		}
+		if len(groups) > 0 {
+			now := time.Now().In(loc)
+			var (
+				buckets        []QuotaBucket
+				gem5h, gemWk   *float64
+				gem5hR, gemWkR string
+				thirdMin       *float64
+			)
+			for _, g := range groups {
+				displayName := g.Name
+				lowName := strings.ToLower(g.Name)
+				isGem := strings.Contains(lowName, "gemini")
+				isThird := strings.Contains(lowName, "claude") || strings.Contains(lowName, "gpt") || strings.Contains(lowName, "3p")
+				if isGem {
+					displayName = "Gemini 模型统一额度（Neon / Carbon）"
+				} else if isThird {
+					displayName = "Claude / 第三方模型"
+				}
+
+				qb := QuotaBucket{Name: displayName}
+				for _, b := range g.Buckets {
+					if b.RemainingFraction == nil {
+						continue
+					}
+					pct := clampPct((*b.RemainingFraction) * 100.0)
+					resetStr := formatISO8601Reset(b.ResetTime, now)
+					if resetStr == "" {
+						if pct >= 99.5 {
+							resetStr = "满额"
+						} else {
+							resetStr = "按周期重置"
+						}
+					}
+					wLow := strings.ToLower(b.Window + " " + b.ID + " " + b.Name)
+					if strings.Contains(wLow, "5h") || strings.Contains(wLow, "five hour") {
+						qb.FiveHourPct = fptr(pct)
+						qb.FiveHourReset = resetStr
+						if isGem {
+							gem5h = fptr(pct)
+							gem5hR = resetStr
+						}
+					} else if strings.Contains(wLow, "week") {
+						qb.WeeklyPct = fptr(pct)
+						qb.WeeklyReset = resetStr
+						if isGem {
+							gemWk = fptr(pct)
+							gemWkR = resetStr
+						}
+					}
+					if isThird {
+						if thirdMin == nil || pct < *thirdMin {
+							thirdMin = fptr(pct)
+						}
+					}
+				}
+				switch {
+				case qb.WeeklyPct != nil && qb.FiveHourPct != nil:
+					qb.RemainingPct = *qb.WeeklyPct
+					if *qb.FiveHourPct < qb.RemainingPct {
+						qb.RemainingPct = *qb.FiveHourPct
+					}
+				case qb.WeeklyPct != nil:
+					qb.RemainingPct = *qb.WeeklyPct
+				case qb.FiveHourPct != nil:
+					qb.RemainingPct = *qb.FiveHourPct
+				}
+				buckets = append(buckets, qb)
+			}
+
+			primaryPct := 100.0
+			resetHint := "实时直连"
+			if gemWk != nil {
+				primaryPct = *gemWk
+				if gemWkR != "" && gemWkR != "满额" {
+					resetHint = "周额度 " + gemWkR + "重置"
+				}
+			} else if gem5h != nil {
+				primaryPct = *gem5h
+				if gem5hR != "" && gem5hR != "满额" {
+					resetHint = "5h " + gem5hR + "重置"
+				}
+			} else if len(buckets) > 0 {
+				primaryPct = buckets[0].RemainingPct
+			}
+
+			var subParts []string
+			if gem5h != nil {
+				subParts = append(subParts, fmt.Sprintf("5h %.0f%%", *gem5h))
+			}
+			if gemWk != nil {
+				subParts = append(subParts, fmt.Sprintf("周 %.0f%%", *gemWk))
+			}
+			if thirdMin != nil {
+				subParts = append(subParts, fmt.Sprintf("第三方 %.0f%%", *thirdMin))
+			}
+			subText := strings.Join(subParts, " · ")
+			if subText == "" {
+				subText = "agy CLI 实时直连"
+			}
+
+			return QuotaItem{
+				ID:            id,
+				Label:         label,
+				Plan:          "agy CLI 直连",
+				Status:        "ok",
+				PrimaryValue:  fmt.Sprintf("%.0f%%", primaryPct),
+				SubText:       subText,
+				RemainingPct:  primaryPct,
+				FiveHourPct:   gem5h,
+				FiveHourReset: gem5hR,
+				WeeklyPct:     gemWk,
+				WeeklyReset:   gemWkR,
+				ResetHint:     resetHint,
+				Buckets:       buckets,
+				UpdatedAt:     now,
+			}, true
+		}
+	}
+
+	// Fallback: standard InkOS QuotaItem JSON
+	var item QuotaItem
+	if err := json.Unmarshal([]byte(raw), &item); err == nil && (item.PrimaryValue != "" || len(item.Buckets) > 0 || item.FiveHourPct != nil) {
+		item.ID = id
+		if item.Label == "" {
+			item.Label = label
+		}
+		if item.Plan == "" {
+			item.Plan = "SSH agy 直连"
+		}
+		item.Status = "ok"
+		item.UpdatedAt = time.Now().In(loc)
+		return item, true
+	}
+	return QuotaItem{}, false
 }
 
 func clampPct(v float64) float64 {

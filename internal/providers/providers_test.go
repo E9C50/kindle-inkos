@@ -152,3 +152,28 @@ TEMP 46500
 		t.Fatalf("unexpected temp/uptime: %+v", m)
 	}
 }
+
+func TestParseAgyUsageJSON(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	sample := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[` +
+		`{"name":"Gemini Models","buckets":[` +
+		`{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.61526,"reset_time":"2099-12-26T21:53:47Z"},` +
+		`{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.98818,"reset_time":"2099-12-22T20:56:44Z"}]},` +
+		`{"name":"Claude and GPT models","buckets":[` +
+		`{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1},` +
+		`{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}]}]}}}`
+
+	q, ok := parseAgyUsageJSON(sample, "antigravity", "Antigravity", loc)
+	if !ok {
+		t.Fatalf("expected parseAgyUsageJSON to succeed")
+	}
+	if q.Status != "ok" || q.PrimaryValue != "62%" {
+		t.Fatalf("expected status=ok primary=62%%, got %+v", q)
+	}
+	if q.FiveHourPct == nil || *q.FiveHourPct < 98 || q.WeeklyPct == nil || *q.WeeklyPct < 61 || *q.WeeklyPct > 62 {
+		t.Fatalf("unexpected 5h/weekly pct: 5h=%v wk=%v", q.FiveHourPct, q.WeeklyPct)
+	}
+	if len(q.Buckets) != 2 || q.Buckets[1].WeeklyPct == nil || *q.Buckets[1].WeeklyPct != 100 {
+		t.Fatalf("expected 2 quota buckets with 3p 100%%, got %+v", q.Buckets)
+	}
+}

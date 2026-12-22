@@ -103,26 +103,32 @@ func runSSHCommand(ctx context.Context, sc config.ServerConfig, command string) 
 		return "", fmt.Errorf("未提供 SSH 密码或私钥")
 	}
 
-	timeout := 8 * time.Second
+	dialTimeout := 8 * time.Second
+	cmdTimeout := 18 * time.Second
 	if dl, ok := ctx.Deadline(); ok {
-		if rem := time.Until(dl); rem > 0 && rem < timeout {
-			timeout = rem
+		if rem := time.Until(dl); rem > 0 {
+			if rem < dialTimeout {
+				dialTimeout = rem
+			}
+			if rem < cmdTimeout {
+				cmdTimeout = rem
+			}
 		}
 	}
 
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := net.Dialer{Timeout: timeout}
+	dialer := net.Dialer{Timeout: dialTimeout}
 	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return "", err
 	}
-	_ = rawConn.SetDeadline(time.Now().Add(timeout + 4*time.Second))
+	_ = rawConn.SetDeadline(time.Now().Add(cmdTimeout))
 
 	sshCfg := &ssh.ClientConfig{
 		User:            user,
 		Auth:            auths,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         timeout,
+		Timeout:         dialTimeout,
 	}
 	c, chans, reqs, err := ssh.NewClientConn(rawConn, addr, sshCfg)
 	if err != nil {
