@@ -200,6 +200,8 @@ func fetchCodexWham(ctx context.Context, client *http.Client, id string, cfg con
 	}
 	headers := map[string]string{
 		"Authorization": "Bearer " + tok,
+		"Accept":        "application/json",
+		"User-Agent":    "codex-cli/1.0",
 	}
 	if acc := strings.TrimSpace(cfg.AccountID); acc != "" {
 		headers["ChatGPT-Account-Id"] = acc
@@ -230,9 +232,10 @@ func fetchCodexWham(ctx context.Context, client *http.Client, id string, cfg con
 	}
 
 	type winObj struct {
-		UsedPercent       float64 `json:"used_percent"`
-		ResetAfterSeconds int64   `json:"reset_after_seconds"`
-		ResetAt           int64   `json:"reset_at"`
+		UsedPercent        float64 `json:"used_percent"`
+		LimitWindowSeconds int64   `json:"limit_window_seconds"`
+		ResetAfterSeconds  int64   `json:"reset_after_seconds"`
+		ResetAt            int64   `json:"reset_at"`
 	}
 	var resp struct {
 		PlanType  string `json:"plan_type"`
@@ -254,38 +257,80 @@ func fetchCodexWham(ctx context.Context, client *http.Client, id string, cfg con
 		}
 	}
 
-	fhRem := 100.0
-	fhReset := "5小时窗口"
-	if resp.RateLimit.PrimaryWindow != nil {
-		fhRem = clampPct(100.0 - resp.RateLimit.PrimaryWindow.UsedPercent)
-		fhReset = formatResetSeconds(resp.RateLimit.PrimaryWindow.ResetAfterSeconds)
+	// Classify windows accurately by limit_window_seconds (>=24h = Weekly, <24h = 5H).
+	// Some plans (e.g. prolite) only return a 7-day weekly window in primary_window with secondary_window=null.
+	var h5Win, wkWin *winObj
+	for _, w := range []*winObj{resp.RateLimit.PrimaryWindow, resp.RateLimit.SecondaryWindow} {
+		if w == nil {
+			continue
+		}
+		if w.LimitWindowSeconds >= 86400 {
+			wkWin = w
+		} else if w.LimitWindowSeconds > 0 {
+			h5Win = w
+		}
 	}
-	wkRem := fhRem
-	wkReset := "每周重置"
-	if resp.RateLimit.SecondaryWindow != nil {
-		wkRem = clampPct(100.0 - resp.RateLimit.SecondaryWindow.UsedPercent)
-		wkReset = formatResetSeconds(resp.RateLimit.SecondaryWindow.ResetAfterSeconds)
+	if h5Win == nil && wkWin == nil {
+		if resp.RateLimit.PrimaryWindow != nil && resp.RateLimit.SecondaryWindow != nil {
+			h5Win = resp.RateLimit.PrimaryWindow
+			wkWin = resp.RateLimit.SecondaryWindow
+		} else if resp.RateLimit.PrimaryWindow != nil {
+			if resp.RateLimit.PrimaryWindow.ResetAfterSeconds > 86400 {
+				wkWin = resp.RateLimit.PrimaryWindow
+			} else {
+				h5Win = resp.RateLimit.PrimaryWindow
+			}
+		} else if resp.RateLimit.SecondaryWindow != nil {
+			wkWin = resp.RateLimit.SecondaryWindow
+		}
 	}
 
 	plan := "Codex 直连"
 	if resp.PlanType != "" {
 		plan = "ChatGPT " + strings.ToUpper(resp.PlanType[:1]) + resp.PlanType[1:]
 	}
-	return QuotaItem{
-		ID:            id,
-		Label:         label,
-		Plan:          plan,
-		Status:        "ok",
-		PrimaryValue:  fmt.Sprintf("%.0f%%", fhRem),
-		SubText:       fmt.Sprintf("5h 总额度 %.0f%% · 周总额度 %.0f%%", fhRem, wkRem),
-		RemainingPct:  fhRem,
-		FiveHourPct:   fptr(fhRem),
-		FiveHourReset: fhReset,
-		WeeklyPct:     fptr(wkRem),
-		WeeklyReset:   wkReset,
-		ResetHint:     fhReset + "重置",
-		UpdatedAt:     time.Now().In(loc),
+
+	item := QuotaItem{
+		ID:        id,
+		Label:     label,
+		Plan:      plan,
+		Status:    "ok",
+		UpdatedAt: time.Now().In(loc),
 	}
+	if h5Win != nil {
+		rem := clampPct(100.0 - h5Win.UsedPercent)
+		item.FiveHourPct = fptr(rem)
+		item.FiveHourReset = formatResetSeconds(h5Win.ResetAfterSeconds)
+	}
+	if wkWin != nil {
+		rem := clampPct(100.0 - wkWin.UsedPercent)
+		item.WeeklyPct = fptr(rem)
+		item.WeeklyReset = formatResetSeconds(wkWin.ResetAfterSeconds)
+	}
+
+	switch {
+	case item.FiveHourPct != nil && item.WeeklyPct != nil:
+		item.RemainingPct = *item.FiveHourPct
+		item.PrimaryValue = fmt.Sprintf("%.0f%%", *item.FiveHourPct)
+		item.SubText = fmt.Sprintf("5h 总额度 %.0f%% · 周总额度 %.0f%%", *item.FiveHourPct, *item.WeeklyPct)
+		item.ResetHint = item.FiveHourReset + "重置"
+	case item.WeeklyPct != nil:
+		item.RemainingPct = *item.WeeklyPct
+		item.PrimaryValue = fmt.Sprintf("%.0f%%", *item.WeeklyPct)
+		item.SubText = fmt.Sprintf("周总额度 %.0f%% · 无 5h 限额", *item.WeeklyPct)
+		item.ResetHint = item.WeeklyReset + "重置"
+	case item.FiveHourPct != nil:
+		item.RemainingPct = *item.FiveHourPct
+		item.PrimaryValue = fmt.Sprintf("%.0f%%", *item.FiveHourPct)
+		item.SubText = fmt.Sprintf("5h 总额度 %.0f%%", *item.FiveHourPct)
+		item.ResetHint = item.FiveHourReset + "重置"
+	default:
+		item.RemainingPct = 100
+		item.PrimaryValue = "100%"
+		item.SubText = "无限额限制"
+		item.ResetHint = "实时直连"
+	}
+	return item
 }
 
 // Direct Antigravity quota via official `agy usage --json` over SSH to your own Linux server (zero 3rd-party service)

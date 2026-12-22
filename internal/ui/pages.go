@@ -670,9 +670,14 @@ func drawMonitorsPage(c *Canvas, st RenderState) {
 			continue
 		}
 
-		// Dual-window card: relaxed single-column full-width progress bars
+		// Dual-window or single-window quota card: relaxed single-column full-width progress bars
 		if len(q.Buckets) == 0 {
+			hasFH := q.FiveHourPct != nil
+			hasWK := q.WeeklyPct != nil
 			cardH := 194
+			if hasFH != hasWK {
+				cardH = 136
+			}
 			if y+cardH > quotaLimitY {
 				break
 			}
@@ -684,27 +689,36 @@ func drawMonitorsPage(c *Canvas, st RenderState) {
 				lw := c.Fonts.MeasureString(FontBold, 27, q.Label)
 				c.DrawPill(pad+38+lw, y+15, q.Plan, 17, InkTint, InkDark, false)
 			}
-			fhPct := q.RemainingPct
-			if q.FiveHourPct != nil {
-				fhPct = *q.FiveHourPct
+			var rightHdr string
+			switch {
+			case hasFH && hasWK:
+				rightHdr = fmt.Sprintf("5h %.0f%%  ·  周 %.0f%%", *q.FiveHourPct, *q.WeeklyPct)
+			case hasWK:
+				rightHdr = fmt.Sprintf("周 %.0f%%  ·  无 5h 限额", *q.WeeklyPct)
+			case hasFH:
+				rightHdr = fmt.Sprintf("5h %.0f%%", *q.FiveHourPct)
+			default:
+				rightHdr = q.PrimaryValue
 			}
-			wkPct := q.RemainingPct
-			if q.WeeklyPct != nil {
-				wkPct = *q.WeeklyPct
-			}
-			c.DrawTextRight(pad+w-24, y+19, fmt.Sprintf("5h %.0f%%  ·  周 %.0f%%", fhPct, wkPct), FontMono, 22, InkBlack)
+			c.DrawTextRight(pad+w-24, y+19, rightHdr, FontMono, 22, InkBlack)
 			c.HLine(pad+20, y+58, w-40, 1, InkRule)
 
-			fhReset := q.FiveHourReset
-			if fhReset == "" {
-				fhReset = q.ResetHint
+			barY := y + 70
+			if hasFH {
+				fhReset := q.FiveHourReset
+				if fhReset == "" {
+					fhReset = q.ResetHint
+				}
+				drawLabeledQuotaBar(c, pad+24, barY, barW, "5小时总额度", *q.FiveHourPct, fhReset)
+				barY += 60
 			}
-			wkReset := q.WeeklyReset
-			if wkReset == "" {
-				wkReset = "每周重置"
+			if hasWK {
+				wkReset := q.WeeklyReset
+				if wkReset == "" {
+					wkReset = "每周重置"
+				}
+				drawLabeledQuotaBar(c, pad+24, barY, barW, "周总额度", *q.WeeklyPct, wkReset)
 			}
-			drawLabeledQuotaBar(c, pad+24, y+70, barW, "5小时总额度", fhPct, fhReset)
-			drawLabeledQuotaBar(c, pad+24, y+130, barW, "周总额度", wkPct, wkReset)
 
 			y += cardH + 18
 			continue
